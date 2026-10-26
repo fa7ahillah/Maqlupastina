@@ -18,9 +18,19 @@ export default function AdminDashboardPage() {
   const [isBatchOpen, setIsBatchOpen] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [isDeliveryActive, setIsDeliveryActive] = useState(false);
 
-  const totalBatchPortions = 30;
+  // State Fitur: Kapasitas Batch / Stok Maksimal Porsi
+  const [totalBatchPortions, setTotalBatchPortions] = useState<number>(30);
+  const [isEditingCapacity, setIsEditingCapacity] = useState(false);
+  const [tempCapacity, setTempCapacity] = useState<string>("30");
+
+  // State Fitur: Pencarian & Filter Metode
+  const [searchQuery, setSearchQuery] = useState("");
+  const [methodFilter, setMethodFilter] = useState<"all" | "pickup" | "sapayu">(
+    "all",
+  );
 
   useEffect(() => {
     let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -54,6 +64,30 @@ export default function AdminDashboardPage() {
 
         setProfile(profileData);
 
+        // Ambil Status Global Delivery, Batch, & Kapasitas Porsi dari Tabel Settings
+        const { data: settingData } = await supabase
+          .from("settings")
+          .select("key, value")
+          .in("key", ["delivery_active", "batch_open", "total_batch_portions"]);
+
+        if (settingData) {
+          settingData.forEach((setting) => {
+            if (setting.key === "delivery_active") {
+              setIsDeliveryActive(setting.value);
+            }
+            if (setting.key === "batch_open") {
+              setIsBatchOpen(setting.value);
+            }
+            if (setting.key === "total_batch_portions") {
+              const val = Number(setting.value);
+              if (!isNaN(val)) {
+                setTotalBatchPortions(val);
+                setTempCapacity(val.toString());
+              }
+            }
+          });
+        }
+
         // Muat Seluruh Pesanan
         const { data: ordersData, error: ordersError } = await supabase
           .from("orders")
@@ -61,11 +95,15 @@ export default function AdminDashboardPage() {
           .order("created_at", { ascending: false });
 
         if (!ordersError && ordersData) {
-          setOrders(ordersData);
+          // Filter duplikasi data awal jika ada ID ganda dari query
+          const uniqueOrders = Array.from(
+            new Map(ordersData.map((item) => [item.id, item])).values(),
+          );
+          setOrders(uniqueOrders);
         }
         setLoading(false);
 
-        // REALTIME BULLETPROOF: Topik unik mencegah konflik cache channel di React Strict Mode
+        // REALTIME BULLETPROOF DENGAN PROTEKSI DEDUPLIKASI STATE
         const uniqueChannelTopic = `admin-orders-${Math.random().toString(36).substring(2, 9)}`;
 
         channel = supabase
@@ -75,7 +113,15 @@ export default function AdminDashboardPage() {
             { event: "*", schema: "public", table: "orders" },
             (payload) => {
               if (payload.eventType === "INSERT") {
-                setOrders((prev) => [payload.new, ...prev]);
+                setOrders((prev) => {
+                  const isExist = prev.some((o) => o.id === payload.new.id);
+                  if (isExist) {
+                    return prev.map((o) =>
+                      o.id === payload.new.id ? payload.new : o,
+                    );
+                  }
+                  return [payload.new, ...prev];
+                });
               } else if (payload.eventType === "UPDATE") {
                 setOrders((prev) =>
                   prev.map((o) => (o.id === payload.new.id ? payload.new : o)),
@@ -91,13 +137,136 @@ export default function AdminDashboardPage() {
 
     initAdmin();
 
-    // Pembersihan resmi saat komponen unmount / re-render
     return () => {
       if (channel) {
         supabase.removeChannel(channel);
       }
     };
   }, [router, supabase]);
+
+  // Fungsi Toggle Global Delivery
+  const toggleDelivery = async () => {
+    const nextVal = !isDeliveryActive;
+    const { error } = await supabase
+      .from("settings")
+      .update({ value: nextVal, updated_at: new Date() })
+      .eq("key", "delivery_active");
+
+    if (!error) {
+      setIsDeliveryActive(nextVal);
+    } else {
+      alert(`Gagal memperbarui status delivery: ${error.message}`);
+    }
+  };
+
+  // Fungsi Toggle Buka/Tutup Batch
+  const toggleBatch = async () => {
+    const nextVal = !isBatchOpen;
+    const { error } = await supabase
+      .from("settings")
+      .update({ value: nextVal, updated_at: new Date() })
+      .eq("key", "batch_open");
+
+    if (!error) {
+      setIsBatchOpen(nextVal);
+    } else {
+      alert(`Gagal memperbarui status batch: ${error.message}`);
+    }
+  };
+
+  // Fungsi Menyimpan Kapasitas Porsi Batch Baru ke Database
+  const handleSaveCapacity = async () => {
+    const newCap = parseInt(tempCapacity, 10);
+    if (isNaN(newCap) || newCap < 1) {
+      alert("Masukkan jumlah kapasitas porsi minimal 1.");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("settings")
+      .upsert(
+        { key: "total_batch_portions", value: newCap, updated_at: new Date() },
+        { onConflict: "key" },
+      );
+
+    if (!error) {
+      setTotalBatchPortions(newCap);
+      setIsEditingCapacity(false);
+      alert("Kapasitas batch berhasil diperbarui!");
+    } else {
+      alert(`Gagal memperbarui kapasitas batch: ${error.message}`);
+    }
+  };
+
+  // Helper Komponen Badge Status Visual
+  const getStatusBadge = (
+    status: string,
+    isPickup: boolean,
+    hasProof: boolean,
+  ) => {
+    const prefix = isPickup ? "Pick Up" : "SaPaYu";
+
+    let badgeColor = "bg-gray-100 text-gray-800";
+    let label = status;
+
+    if (
+      status === "awaiting_verification" ||
+      (status === "pending" && hasProof)
+    ) {
+      badgeColor =
+        "bg-blue-100 text-blue-800 border border-blue-200 animate-pulse";
+      label = "Verifikasi Bukti QRIS";
+    } else if (status === "pending") {
+      badgeColor = "bg-amber-100 text-amber-800 border border-amber-200";
+      label = "Menunggu Diproses";
+    } else if (status === "diproses") {
+      badgeColor = "bg-blue-100 text-blue-800 border border-blue-200";
+      label = "Sedang Diproses";
+    } else if (status === "siap_diambil") {
+      badgeColor = "bg-purple-100 text-purple-800 border border-purple-200";
+      label = "Siap Diambil";
+    } else if (status === "diantar") {
+      badgeColor = "bg-indigo-100 text-indigo-800 border border-indigo-200";
+      label = "Sedang Diantar";
+    } else if (
+      status === "selesai" ||
+      status === "paid" ||
+      status === "settlement"
+    ) {
+      badgeColor = "bg-emerald-100 text-emerald-800 border border-emerald-200";
+      label = "Selesai";
+    }
+
+    return (
+      <div className="flex items-center gap-2 mt-1.5 font-sans">
+        <span className="text-xs font-semibold text-text-main/60 font-sans">
+          {prefix}
+        </span>
+        <span className="text-text-main/30">•</span>
+        <span
+          className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider font-sans ${badgeColor}`}
+        >
+          {label}
+        </span>
+      </div>
+    );
+  };
+
+  // Helper Render Status Pembayaran Pesanan
+  const renderPaymentStatusText = (order: any) => {
+    if (order.payment_method === "tunai") {
+      return <span className="text-amber-600 font-bold">Tunai (COD)</span>;
+    }
+    if (order.status === "paid" || order.status === "settlement") {
+      return <span className="text-emerald-600 font-bold">Lunas (QRIS)</span>;
+    }
+    if (order.status === "awaiting_verification" || order.payment_proof_url) {
+      return (
+        <span className="text-blue-600 font-bold">Perlu Verifikasi Bukti</span>
+      );
+    }
+    return <span className="text-red-500 font-bold">Belum Dibayar (QRIS)</span>;
+  };
 
   // Kalkulasi statistik batch & omzet
   const totalOrderedPortions = orders.reduce(
@@ -108,8 +277,10 @@ export default function AdminDashboardPage() {
     0,
     totalBatchPortions - totalOrderedPortions,
   );
-  const progressPercentage =
-    ((totalBatchPortions - remainingPortions) / totalBatchPortions) * 100;
+  const progressPercentage = Math.min(
+    100,
+    ((totalBatchPortions - remainingPortions) / totalBatchPortions) * 100,
+  );
 
   const totalOmzet = orders.reduce((sum, o) => sum + (o.total_price || 0), 0);
   const qrisOmzet = orders
@@ -119,43 +290,79 @@ export default function AdminDashboardPage() {
     .filter((o) => o.payment_method === "tunai")
     .reduce((sum, o) => sum + (o.total_price || 0), 0);
 
-  // Filter daftar pesanan sesuai tab aktif
+  // Filter daftar pesanan
   const inProgressOrders = orders.filter((o) => o.status !== "selesai");
   const completedOrders = orders.filter((o) => o.status === "selesai");
-  const displayedOrders =
+  const baseTabOrders =
     activeTab === "proses" ? inProgressOrders : completedOrders;
 
-  // Helper Format Sub-status Teks
-  const getSubStatusText = (status: string, isPickup: boolean) => {
-    const prefix = isPickup ? "Pick Up" : "SaPaYu";
-    if (status === "pending") return `${prefix} • Menunggu diproses`;
-    if (status === "diproses") return `${prefix} • Sedang diproses`;
-    if (status === "siap_diambil") return `${prefix} • Siap diambil`;
-    if (status === "diantar") return `${prefix} • Sedang diantar`;
-    if (status === "selesai") return `${prefix} • Selesai`;
-    return `${prefix} • ${status}`;
-  };
+  const displayedOrders = baseTabOrders.filter((o) => {
+    const matchesSearch =
+      (o.recipient_name || "")
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase()) ||
+      (o.phone || "").includes(searchQuery);
 
-  // Fungsi tandai pesanan selesai
-  const handleCompleteOrder = async (orderId: string) => {
-    setUpdatingId(orderId);
+    const matchesMethod =
+      methodFilter === "all" ? true : o.order_method === methodFilter;
+
+    return matchesSearch && matchesMethod;
+  });
+
+  // FUNGSI BULK UPDATE
+  const handleBulkUpdateStatus = async (
+    stage: "proses" | "siap_antar" | "selesai",
+    labelAction: string,
+  ) => {
+    if (inProgressOrders.length === 0) {
+      alert("Tidak ada pesanan aktif yang dapat diperbarui.");
+      return;
+    }
+
+    const confirmMsg = `Yakin ingin mengubah status SEMUA pesanan aktif (${inProgressOrders.length} pesanan) menjadi "${labelAction}"?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setActionLoading(true);
     try {
-      const { error } = await supabase
-        .from("orders")
-        .update({ status: "selesai" })
-        .eq("id", orderId);
+      let updatedOrders = [...orders];
 
-      if (error) {
-        alert(`Gagal memperbarui status: ${error.message}`);
+      for (const order of inProgressOrders) {
+        let targetStatus = order.status;
+
+        if (stage === "proses") {
+          targetStatus = "diproses";
+        } else if (stage === "siap_antar") {
+          targetStatus =
+            order.order_method === "pickup" ? "siap_diambil" : "diantar";
+        } else if (stage === "selesai") {
+          targetStatus = "selesai";
+        }
+
+        const { error } = await supabase
+          .from("orders")
+          .update({ status: targetStatus })
+          .eq("id", order.id);
+
+        if (!error) {
+          const idx = updatedOrders.findIndex((o) => o.id === order.id);
+          if (idx !== -1) {
+            updatedOrders[idx] = {
+              ...updatedOrders[idx],
+              status: targetStatus,
+            };
+          }
+        }
       }
+
+      setOrders(updatedOrders);
     } catch (err: any) {
-      alert(`Terjadi kesalahan: ${err.message}`);
+      alert(`Terjadi kesalahan sistem: ${err.message}`);
     } finally {
-      setUpdatingId(null);
+      setActionLoading(false);
     }
   };
 
-  // Fungsi Export CSV Data Transaksi
+  // Fungsi Export CSV
   const handleExportCSV = () => {
     if (orders.length === 0) {
       alert("Tidak ada data pesanan untuk diexport.");
@@ -202,7 +409,6 @@ export default function AdminDashboardPage() {
     document.body.removeChild(link);
   };
 
-  // Tampilan Layar Diagnostik Saat Loading
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 font-sans text-center">
@@ -232,7 +438,7 @@ export default function AdminDashboardPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 font-sans">
           {/* KOLOM KIRI (4 COLS): STATUS BATCH & OMZET */}
           <div className="lg:col-span-4 flex flex-col gap-6 font-sans">
-            {/* KARTU 1: Status Batch */}
+            {/* KARTU 1: Status Batch, Kapasitas Porsi, & Toggle Switch Delivery */}
             <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans flex flex-col justify-between">
               <div className="space-y-4 font-sans">
                 <div className="flex justify-between items-center font-sans">
@@ -260,16 +466,56 @@ export default function AdminDashboardPage() {
                   </p>
                 </div>
 
-                {/* Indikator Kuota Porsi */}
-                <div className="font-sans">
-                  <div className="flex justify-between text-xs font-bold text-text-main mb-1.5 font-sans">
+                {/* Indikator Kuota Porsi dengan Opsi Atur Kapasitas */}
+                <div className="font-sans space-y-2">
+                  <div className="flex justify-between items-center text-xs font-bold text-text-main font-sans">
                     <span className="text-text-main/60">
                       Porsi yang tersisa
                     </span>
-                    <span>
-                      {remainingPortions}/{totalBatchPortions}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span>
+                        {remainingPortions}/{totalBatchPortions}
+                      </span>
+                      {!isEditingCapacity && (
+                        <button
+                          onClick={() => {
+                            setTempCapacity(totalBatchPortions.toString());
+                            setIsEditingCapacity(true);
+                          }}
+                          className="text-primary hover:underline text-[11px] font-bold"
+                        >
+                          [Atur]
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Form Input Edit Kapasitas Batch */}
+                  {isEditingCapacity && (
+                    <div className="flex items-center gap-2 pt-1 font-sans">
+                      <input
+                        type="number"
+                        min="1"
+                        value={tempCapacity}
+                        onChange={(e) => setTempCapacity(e.target.value)}
+                        className="w-24 px-3 py-1.5 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main"
+                        placeholder="Maks porsi"
+                      />
+                      <button
+                        onClick={handleSaveCapacity}
+                        className="px-3 py-1.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition shadow-xs"
+                      >
+                        Simpan
+                      </button>
+                      <button
+                        onClick={() => setIsEditingCapacity(false)}
+                        className="px-2.5 py-1.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
+
                   <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden font-sans">
                     <div
                       className="h-full bg-amber-500 rounded-full transition-all duration-300 font-sans"
@@ -277,10 +523,40 @@ export default function AdminDashboardPage() {
                     />
                   </div>
                 </div>
+
+                {/* TOMBOL SWITCH METODE DELIVERY */}
+                <div className="pt-3 border-t border-gray-100 flex items-center justify-between font-sans">
+                  <div>
+                    <span className="text-xs font-extrabold text-text-main block font-sans">
+                      Metode Delivery (SaPaYu)
+                    </span>
+                    <span className="text-[11px] text-text-main/60 block font-sans">
+                      {isDeliveryActive
+                        ? "Aktif untuk kustomer"
+                        : "Dinonaktifkan"}
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={toggleDelivery}
+                    type="button"
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      isDeliveryActive ? "bg-emerald-600" : "bg-gray-300"
+                    }`}
+                    role="switch"
+                    aria-checked={isDeliveryActive}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                        isDeliveryActive ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
 
               <button
-                onClick={() => setIsBatchOpen(!isBatchOpen)}
+                onClick={toggleBatch}
                 className={`w-full mt-6 py-2.5 rounded-xl border text-xs font-bold transition font-sans ${
                   isBatchOpen
                     ? "border-red-300 text-red-600 hover:bg-red-50"
@@ -316,27 +592,8 @@ export default function AdminDashboardPage() {
                     </span>
                   </div>
                 </div>
-
-                {/* Indikator Kuota Ringkas */}
-                <div className="font-sans pt-2">
-                  <div className="flex justify-between text-xs font-bold text-text-main mb-1.5 font-sans">
-                    <span className="text-text-main/60">
-                      Porsi yang tersisa
-                    </span>
-                    <span>
-                      {remainingPortions}/{totalBatchPortions}
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden font-sans">
-                    <div
-                      className="h-full bg-amber-500 rounded-full transition-all duration-300 font-sans"
-                      style={{ width: `${progressPercentage}%` }}
-                    />
-                  </div>
-                </div>
               </div>
 
-              {/* Tombol Export CSV */}
               <button
                 onClick={handleExportCSV}
                 className="w-full mt-6 py-2.5 rounded-xl border border-primary text-primary text-xs font-bold hover:bg-primary/5 transition font-sans"
@@ -348,62 +605,143 @@ export default function AdminDashboardPage() {
 
           {/* KOLOM KANAN (8 COLS): DAFTAR PESANAN AKTIF */}
           <div className="lg:col-span-8 font-sans">
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans min-h-[500px] flex flex-col">
-              {/* Header Kartu Kanan */}
-              <h2 className="text-2xl font-bold text-text-main mb-4 font-sans text-center">
-                Daftar Pesanan Aktif
-              </h2>
+            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans h-[760px] flex flex-col">
+              <div className="shrink-0 font-sans">
+                <h2 className="text-2xl font-bold text-text-main mb-4 font-sans text-center">
+                  Daftar Pesanan Aktif
+                </h2>
 
-              {/* Tab Navigasi (Dalam Proses vs Selesai) */}
-              <div className="flex border-b border-gray-200 mb-6 font-sans">
-                <button
-                  onClick={() => setActiveTab("proses")}
-                  className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
-                    activeTab === "proses"
-                      ? "border-primary text-primary"
-                      : "border-transparent text-text-main/50 hover:text-text-main"
-                  }`}
-                >
-                  Dalam Proses
-                </button>
-                <button
-                  onClick={() => setActiveTab("selesai")}
-                  className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
-                    activeTab === "selesai"
-                      ? "border-primary text-primary"
-                      : "border-transparent text-text-main/50 hover:text-text-main"
-                  }`}
-                >
-                  Selesai
-                </button>
+                {/* Tab Navigasi */}
+                <div className="flex border-b border-gray-200 mb-4 font-sans">
+                  <button
+                    onClick={() => setActiveTab("proses")}
+                    className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
+                      activeTab === "proses"
+                        ? "border-primary text-primary"
+                        : "border-transparent text-text-main/50 hover:text-text-main"
+                    }`}
+                  >
+                    Dalam Proses ({inProgressOrders.length})
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("selesai")}
+                    className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
+                      activeTab === "selesai"
+                        ? "border-primary text-primary"
+                        : "border-transparent text-text-main/50 hover:text-text-main"
+                    }`}
+                  >
+                    Selesai ({completedOrders.length})
+                  </button>
+                </div>
+
+                {/* Kotak Pencarian & Filter Metode */}
+                <div className="flex flex-col sm:flex-row gap-3 mb-4 font-sans">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama pemesan atau nomor WA..."
+                    className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-sans bg-gray-50/50"
+                  />
+                  <div className="flex gap-1.5 p-1 bg-gray-50 rounded-xl border border-gray-200 font-sans shrink-0">
+                    <button
+                      onClick={() => setMethodFilter("all")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
+                        methodFilter === "all"
+                          ? "bg-primary text-white shadow-xs"
+                          : "text-text-main/60 hover:text-text-main"
+                      }`}
+                    >
+                      Semua
+                    </button>
+                    <button
+                      onClick={() => setMethodFilter("pickup")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
+                        methodFilter === "pickup"
+                          ? "bg-primary text-white shadow-xs"
+                          : "text-text-main/60 hover:text-text-main"
+                      }`}
+                    >
+                      Pickup
+                    </button>
+                    <button
+                      onClick={() => setMethodFilter("sapayu")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
+                        methodFilter === "sapayu"
+                          ? "bg-primary text-white shadow-xs"
+                          : "text-text-main/60 hover:text-text-main"
+                      }`}
+                    >
+                      SaPaYu
+                    </button>
+                  </div>
+                </div>
+
+                {/* PANEL AKSI MASSAL */}
+                {activeTab === "proses" && (
+                  <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl mb-4 flex flex-col sm:flex-row items-center justify-between gap-3 font-sans">
+                    <span className="text-xs font-bold text-text-main font-sans">
+                      ⚡ Aksi Massal ({inProgressOrders.length} Pesanan Aktif):
+                    </span>
+                    <div className="flex items-center gap-2 w-full sm:w-auto font-sans">
+                      <button
+                        onClick={() =>
+                          handleBulkUpdateStatus("proses", "Sedang Diproses")
+                        }
+                        disabled={actionLoading}
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/10 transition font-sans shadow-xs disabled:opacity-50"
+                      >
+                        Proses Semua
+                      </button>
+                      <button
+                        onClick={() =>
+                          handleBulkUpdateStatus("siap_antar", "Siap / Diantar")
+                        }
+                        disabled={actionLoading}
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-amber-500 text-amber-700 text-xs font-bold rounded-xl hover:bg-amber-50 transition font-sans shadow-xs disabled:opacity-50"
+                      >
+                        Siap/Antar Semua
+                      </button>
+                      <button
+                        onClick={() =>
+                          handleBulkUpdateStatus("selesai", "Selesai")
+                        }
+                        disabled={actionLoading}
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition font-sans shadow-xs disabled:opacity-50"
+                      >
+                        Selesaikan Semua
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Daftar Kartu Pesanan */}
               {displayedOrders.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center p-8 text-center font-sans">
                   <p className="text-sm text-text-main/50 font-sans">
-                    Tidak ada pesanan di kategori ini.
+                    {searchQuery || methodFilter !== "all"
+                      ? "Tidak ada pesanan yang sesuai dengan filter atau pencarian."
+                      : "Tidak ada pesanan di kategori ini."}
                   </p>
                 </div>
               ) : (
-                <div className="flex flex-col gap-4 font-sans">
-                  {displayedOrders.map((order) => {
+                <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-4 font-sans">
+                  {displayedOrders.map((order, index) => {
                     const isPickup = order.order_method === "pickup";
                     const shortId = isPickup
                       ? `#MQLP-${order.id.slice(0, 5).toUpperCase()}`
                       : `#MQLD-${order.id.slice(0, 5).toUpperCase()}`;
 
-                    const subStatusText = getSubStatusText(
-                      order.status,
-                      isPickup,
-                    );
+                    const hasProof = Boolean(order.payment_proof_url);
 
                     return (
                       <div
-                        key={order.id}
-                        className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm hover:border-gray-300 transition font-sans flex flex-col md:flex-row md:items-center justify-between gap-4"
+                        key={`${order.id}-${index}`}
+                        onClick={() => router.push(`/admin/order/${order.id}`)}
+                        className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm hover:border-primary/50 hover:bg-gray-50/40 transition cursor-pointer font-sans flex flex-col md:flex-row md:items-center justify-between gap-4"
                       >
-                        {/* Detail Kiri */}
                         <div className="space-y-1 font-sans">
                           <div className="flex items-center gap-2 font-sans">
                             <span className="font-extrabold text-sm text-text-main font-sans">
@@ -419,53 +757,32 @@ export default function AdminDashboardPage() {
                             {order.quantity}x Maqluba
                           </p>
 
-                          <p className="text-xs text-text-main/50 font-sans">
-                            {subStatusText}
-                          </p>
+                          {getStatusBadge(order.status, isPickup, hasProof)}
                         </div>
 
-                        {/* Detail Tengah & Aksi Kanan */}
-                        <div className="flex items-center justify-between md:justify-end gap-4 font-sans pt-2 md:pt-0 border-t md:border-t-0 border-gray-100">
-                          {/* Total Harga & Status Bayar */}
+                        <div className="flex items-center justify-between md:justify-end gap-3 font-sans pt-2 md:pt-0 border-t md:border-t-0 border-gray-100">
                           <div className="text-left md:text-right font-sans">
                             <div className="text-sm font-extrabold text-text-main font-sans">
                               Rp{order.total_price.toLocaleString("id-ID")}
                             </div>
-                            <span className="text-[11px] text-text-main/60 block font-sans">
-                              {order.payment_method === "qris"
-                                ? "Lunas (QRIS)"
-                                : "Belum Lunas (Tunai)"}
+                            <span className="text-[11px] block font-sans">
+                              {renderPaymentStatusText(order)}
                             </span>
                           </div>
 
-                          {/* Tombol Hubungi WhatsApp */}
                           <a
-                            href={`https://wa.me/${order.phone.replace(/[^0-9]/g, "")}`}
+                            href={`https://wa.me/${(order.phone || "").replace(/[^0-9]/g, "")}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-xs font-bold text-primary hover:underline px-2 py-1 font-sans"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs font-bold text-primary hover:underline px-2 py-1 font-sans z-10"
                           >
                             Hubungi
                           </a>
 
-                          {/* Tombol Aksi Selesai */}
-                          {order.status !== "selesai" && (
-                            <button
-                              onClick={() => handleCompleteOrder(order.id)}
-                              disabled={updatingId === order.id}
-                              className="px-4 py-2 rounded-xl border border-primary text-primary text-xs font-bold hover:bg-primary/10 transition font-sans disabled:opacity-50"
-                            >
-                              {updatingId === order.id ? "..." : "Selesai"}
-                            </button>
-                          )}
-
-                          {/* Detail Struk Navigasi */}
-                          <button
-                            onClick={() => router.push(`/order/${order.id}`)}
-                            className="text-gray-400 hover:text-text-main font-sans text-sm font-bold pl-1"
-                          >
+                          <span className="text-gray-400 hover:text-text-main font-sans text-2xl font-bold pl-2 pr-1 transition">
                             ›
-                          </button>
+                          </span>
                         </div>
                       </div>
                     );

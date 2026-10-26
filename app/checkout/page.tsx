@@ -45,11 +45,18 @@ export default function CheckoutPage() {
   const foodTotal = quantity * pricePerPortion;
   const totalPayment = quantity > 0 ? foodTotal + shippingFee : 0;
 
+  // DINAMIS: Menggunakan state untuk kuota dari database settings
+  const [totalPortions, setTotalPortions] = useState(30);
   const [remainingPortions, setRemainingPortions] = useState(30);
-  const totalPortions = 30;
+
   const progressPercentage =
-    ((totalPortions - remainingPortions) / totalPortions) * 100;
+    totalPortions > 0
+      ? ((totalPortions - remainingPortions) / totalPortions) * 100
+      : 0;
   const isQuotaExceeded = quantity > remainingPortions;
+
+  // State Global Toggle Delivery dari Database
+  const [isDeliveryAllowed, setIsDeliveryAllowed] = useState(true);
 
   // Fungsi untuk mengambil teks alamat dari koordinat GPS Instan
   const fetchGpsAddressName = async (lat: number, lng: number) => {
@@ -112,6 +119,35 @@ export default function CheckoutPage() {
     }
   }, [orderMethod]);
 
+  // Pengecekan Global Toggle Delivery & Kapasitas Batch dari Supabase Settings
+  useEffect(() => {
+    const checkSettings = async () => {
+      const { data: settingsData } = await supabase
+        .from("settings")
+        .select("key, value")
+        .in("key", ["delivery_active", "total_batch_portions"]);
+
+      if (settingsData) {
+        settingsData.forEach((setting) => {
+          if (setting.key === "delivery_active") {
+            setIsDeliveryAllowed(setting.value);
+            if (!setting.value && orderMethod === "sapayu") {
+              setOrderMethod("pickup");
+            }
+          }
+          if (setting.key === "total_batch_portions") {
+            const val = Number(setting.value);
+            if (!isNaN(val) && val > 0) {
+              setTotalPortions(val);
+            }
+          }
+        });
+      }
+    };
+
+    checkSettings();
+  }, [supabase, orderMethod]);
+
   useEffect(() => {
     const fetchCheckoutData = async () => {
       const {
@@ -147,14 +183,16 @@ export default function CheckoutPage() {
           (sum, order) => sum + (order.quantity || 0),
           0,
         );
-        setRemainingPortions(Math.max(0, totalPortions - totalOrdered));
+        setRemainingPortions((prev) =>
+          Math.max(0, totalPortions - totalOrdered),
+        );
       }
 
       setLoading(false);
     };
 
     fetchCheckoutData();
-  }, [router, supabase]);
+  }, [router, supabase, totalPortions]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,7 +317,10 @@ export default function CheckoutPage() {
                 <label className="block text-xs font-bold text-text-main mb-2 uppercase tracking-wider font-sans">
                   Metode Pemesanan
                 </label>
-                <div className="grid grid-cols-2 gap-3 p-1.5 bg-gray-50 rounded-2xl border border-gray-100 font-sans">
+
+                <div
+                  className={`grid ${isDeliveryAllowed ? "grid-cols-2" : "grid-cols-1"} gap-3 p-1.5 bg-gray-50 rounded-2xl border border-gray-100 font-sans`}
+                >
                   <button
                     type="button"
                     onClick={() => setOrderMethod("pickup")}
@@ -291,25 +332,36 @@ export default function CheckoutPage() {
                   >
                     Pick Up
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setOrderMethod("sapayu")}
-                    className={`py-2.5 rounded-xl text-sm font-bold transition font-sans ${
-                      orderMethod === "sapayu"
-                        ? "bg-primary text-white shadow-md"
-                        : "text-text-main/70 hover:text-text-main"
-                    }`}
-                  >
-                    SaPaYu
-                  </button>
+
+                  {isDeliveryAllowed && (
+                    <button
+                      type="button"
+                      onClick={() => setOrderMethod("sapayu")}
+                      className={`py-2.5 rounded-xl text-sm font-bold transition font-sans ${
+                        orderMethod === "sapayu"
+                          ? "bg-primary text-white shadow-md"
+                          : "text-text-main/70 hover:text-text-main"
+                      }`}
+                    >
+                      SaPaYu
+                    </button>
+                  )}
                 </div>
+
+                {!isDeliveryAllowed && (
+                  <div className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl font-sans">
+                    ⚠️ Pengantaran SaPaYu sedang dinonaktifkan oleh dapur. Hanya
+                    tersedia metode Pick Up.
+                  </div>
+                )}
 
                 {orderMethod === "pickup" ? (
                   <div className="text-xs text-text-main/70 mt-3 leading-relaxed font-sans space-y-1.5 bg-gray-50 p-3.5 rounded-2xl border border-gray-100">
                     <p className="text-xs text-text-main/60 mt-2 leading-relaxed font-sans">
-                      Anda dapat mengambil pesanan di outlet kami.{" "}
+                      Anda dapat mengambil pesanan langsung di outlet kami
+                      sesuai jadwal batch.{" "}
                       <span className="text-red-600 block mt-1 font-semibold">
-                        Pesanan yang sudah dibayar tidak dapat dibatalkan secara
+                        Pesanan yang sudah dibuat tidak dapat dibatalkan secara
                         mandiri.
                       </span>
                     </p>
@@ -317,21 +369,21 @@ export default function CheckoutPage() {
                 ) : (
                   <div className="text-xs text-text-main/70 mt-3 leading-relaxed font-sans space-y-1.5 bg-gray-50 p-3.5 rounded-2xl border border-gray-100">
                     <p className="font-bold text-text-main font-sans">
-                      Sarapan Pagi Yummy: Pengantaran untuk memulai hari Minggu
-                      Anda yang cerah.
+                      SaPaYu (Sarapan Pagi Yummy): Layanan pengantaran langsung
+                      ke lokasi Anda.
                     </p>
                     <ul className="list-disc pl-4 space-y-1 text-text-main/70 font-sans">
                       <li>
-                        Pengantaran hanya dilakukan di sekitar kota Mataram.
+                        Pengantaran dilakukan di sekitar wilayah jangkauan
+                        dapur.
                       </li>
                       <li>
-                        Pengantaran akan dilakukan pada Minggu, pukul 08:00
-                        WITA.
+                        Jadwal dan jam pengantaran mengikuti ketentuan batch
+                        aktif yang dibuka oleh dapur.
                       </li>
-                      <li>Batas pemesanan: Sabtu s/d pukul 20:00 WITA.</li>
                     </ul>
                     <p className="text-red-600 font-semibold pt-1 font-sans">
-                      Pesanan yang sudah dibayar tidak dapat dibatalkan secara
+                      Pesanan yang sudah dibuat tidak dapat dibatalkan secara
                       mandiri.
                     </p>
                   </div>
@@ -382,7 +434,6 @@ export default function CheckoutPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-4 font-sans">
-                    {/* Tampilan Tombol Pill Modern */}
                     <div className="grid grid-cols-2 gap-3 p-1.5 bg-gray-50 rounded-2xl border border-gray-100 font-sans">
                       <button
                         type="button"
@@ -416,7 +467,6 @@ export default function CheckoutPage() {
                       </button>
                     </div>
 
-                    {/* Render Berdasarkan Pilihan Tab */}
                     {addressInputType === "interactive" ? (
                       <MapPicker
                         onLocationSelect={(link, address) => {
@@ -443,7 +493,6 @@ export default function CheckoutPage() {
                               : "Ambil Koordinat Sekarang"}
                         </button>
 
-                        {/* Kotak Hasil Deteksi Alamat GPS Otomatis */}
                         {googleMapsLink && (
                           <div className="bg-white p-3.5 rounded-xl border border-gray-200 font-sans mt-2 shadow-sm">
                             <span className="text-[11px] font-bold uppercase tracking-wider text-text-main/60 block mb-1 font-sans">
@@ -460,7 +509,6 @@ export default function CheckoutPage() {
                       </div>
                     )}
 
-                    {/* Detail Alamat / Patokan */}
                     <div className="font-sans">
                       <label className="block text-xs font-bold text-text-main mb-1.5 uppercase tracking-wider font-sans">
                         Detail Alamat / Patokan (Opsional)
@@ -550,7 +598,7 @@ export default function CheckoutPage() {
 
                 {isQuotaExceeded && (
                   <p className="text-xs text-red-500 text-center mt-2 font-semibold font-sans">
-                    Kuotatidak cukup/Kuota habis.
+                    Kuota tidak cukup/Kuota habis.
                   </p>
                 )}
               </div>

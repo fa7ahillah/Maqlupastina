@@ -16,18 +16,45 @@ export default async function Home() {
   if (user) {
     const { data } = await supabase
       .from("users")
-      .select("*") // PERBAIKAN: Ambil seluruh kolom termasuk 'role'
+      .select("*")
       .eq("id", user.id)
       .single();
     profile = data;
   }
 
+  // 3. Ambil global settings (status batch & kapasitas porsi) langsung di server (SSR)
+  const { data: settingsData } = await supabase
+    .from("settings")
+    .select("key, value")
+    .in("key", ["batch_open", "total_batch_portions"]);
+
+  let isBatchOpen = true;
+  let totalBatchPortions = 30;
+
+  if (settingsData) {
+    settingsData.forEach((s) => {
+      if (s.key === "batch_open") isBatchOpen = s.value;
+      if (s.key === "total_batch_portions") {
+        const val = Number(s.value);
+        if (!isNaN(val) && val > 0) totalBatchPortions = val;
+      }
+    });
+  }
+
+  // 4. Hitung total porsi yang sudah dipesan secara langsung di server
+  const { data: ordersData } = await supabase.from("orders").select("quantity");
+
+  const totalOrdered = ordersData
+    ? ordersData.reduce((sum, o) => sum + (o.quantity || 0), 0)
+    : 0;
+  const remainingPortions = Math.max(0, totalBatchPortions - totalOrdered);
+
   return (
-    <main className="min-h-screen relative bg-background">
+    <main className="min-h-screen relative bg-background font-sans">
       {/* 3. Kirimkan data user dan profile ke Navbar */}
       <Navbar user={user} profile={profile} />
 
-      {/* Hero Section & Floating Card */}
+      {/* Hero Section & Floating Card (Ukuran & Posisi Sesuai Asal) */}
       <section
         className="relative w-full h-[450px] lg:h-[420px] bg-cover bg-center"
         style={{ backgroundImage: "url('/hero-bg.jpg')" }}
@@ -35,7 +62,12 @@ export default async function Home() {
         {/* FLOATING CARD CONTAINER */}
         <div className="absolute top-28 left-6 md:left-12 lg:left-40 z-10">
           <div className="bg-white p-6 lg:p-8 rounded-3xl shadow-2xl w-[calc(100vw-3rem)] md:w-[420px] min-h-[300px]">
-            <OrderTeaser user={user} />
+            <OrderTeaser
+              user={user}
+              isBatchOpen={isBatchOpen}
+              remainingPortions={remainingPortions}
+              totalBatchPortions={totalBatchPortions}
+            />
           </div>
         </div>
       </section>
