@@ -6,34 +6,42 @@ import { createClient } from "@/lib/server";
 export default async function Home() {
   const supabase = await createClient();
 
-  // 1. Ambil data sesi autentikasi
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // 1. Ambil data sesi user, settings, dan orders secara paralel (Promise.all) untuk mempercepat SSR
+  const [
+    {
+      data: { user },
+    },
+    { data: settingsData },
+    { data: ordersData },
+  ] = await Promise.all([
+    supabase.auth.getUser(),
+    supabase
+      .from("settings")
+      .select("key, value")
+      .in("key", ["batch_open", "total_batch_portions"]),
+    supabase.from("orders").select("quantity"),
+  ]);
 
-  // 2. Ambil seluruh data profil (termasuk role, nick_name, phone) jika user sedang login
+  // 2. Ambil data profil pengguna jika user sedang login
   let profile = null;
   if (user) {
-    const { data } = await supabase
+    const { data: profileData } = await supabase
       .from("users")
       .select("*")
       .eq("id", user.id)
       .single();
-    profile = data;
+    profile = profileData;
   }
 
-  // 3. Ambil global settings (status batch & kapasitas porsi) langsung di server (SSR)
-  const { data: settingsData } = await supabase
-    .from("settings")
-    .select("key, value")
-    .in("key", ["batch_open", "total_batch_portions"]);
-
+  // 3. Olah data global settings (memastikan casting boolean & number aman)
   let isBatchOpen = true;
   let totalBatchPortions = 30;
 
   if (settingsData) {
     settingsData.forEach((s) => {
-      if (s.key === "batch_open") isBatchOpen = s.value;
+      if (s.key === "batch_open") {
+        isBatchOpen = s.value === true || s.value === "true";
+      }
       if (s.key === "total_batch_portions") {
         const val = Number(s.value);
         if (!isNaN(val) && val > 0) totalBatchPortions = val;
@@ -41,9 +49,7 @@ export default async function Home() {
     });
   }
 
-  // 4. Hitung total porsi yang sudah dipesan secara langsung di server
-  const { data: ordersData } = await supabase.from("orders").select("quantity");
-
+  // 4. Hitung sisa kuota porsi batch yang tersedia
   const totalOrdered = ordersData
     ? ordersData.reduce((sum, o) => sum + (o.quantity || 0), 0)
     : 0;
@@ -51,10 +57,10 @@ export default async function Home() {
 
   return (
     <main className="min-h-screen relative bg-background font-sans">
-      {/* 3. Kirimkan data user dan profile ke Navbar */}
+      {/* Navbar Component */}
       <Navbar user={user} profile={profile} />
 
-      {/* Hero Section & Floating Card (Ukuran & Posisi Sesuai Asal) */}
+      {/* Hero Section & Floating Card */}
       <section
         className="relative w-full h-[450px] lg:h-[420px] bg-cover bg-center"
         style={{ backgroundImage: "url('/hero-bg.jpg')" }}

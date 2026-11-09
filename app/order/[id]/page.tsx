@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Image from "next/image";
 import { createClient } from "@/lib/client";
 import Navbar from "@/app/components/Navbar";
 
@@ -13,133 +12,157 @@ export default function CustomerOrderDetailPage() {
   const orderId = params.id as string;
 
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
   const [order, setOrder] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
 
-  useEffect(() => {
-    let orderChannel: any;
+  // State Unggah Bukti Bayar
+  const [uploading, setUploading] = useState(false);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
+  const [showUploadModal, setShowUploadModal] = useState(false);
 
-    const fetchCustomerOrder = async () => {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        setCurrentUser(user);
+  // State Notifikasi Toast
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error";
+  } | null>(null);
 
-        if (user) {
-          const { data: profile } = await supabase
-            .from("users")
-            .select("*")
-            .eq("id", user.id)
-            .single();
-          setUserProfile(profile);
-        }
+  const showToast = (
+    message: string,
+    type: "success" | "error" = "success",
+  ) => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
 
-        // Ambil data pesanan riil dari Supabase
-        const { data: orderData, error } = await supabase
-          .from("orders")
+  // Fungsi Fetch Detail Pesanan
+  const fetchOrderDetail = useCallback(async () => {
+    if (!orderId) return;
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      setCurrentUser(user || null);
+
+      if (user) {
+        const { data: profile } = await supabase
+          .from("users")
           .select("*")
-          .eq("id", orderId)
+          .eq("id", user.id)
           .single();
-
-        if (error || !orderData) {
-          alert("Pesanan tidak ditemukan.");
-          router.push("/");
-          return;
-        }
-
-        setOrder(orderData);
-      } catch (err) {
-        console.error("Error fetching order detail:", err);
-      } finally {
-        setLoading(false);
+        setUserProfile(profile || null);
       }
-    };
 
-    if (orderId) {
-      fetchCustomerOrder();
+      const { data: orderData, error: orderError } = await supabase
+        .from("orders")
+        .select("*")
+        .eq("id", orderId)
+        .single();
 
-      // SUPABASE REALTIME: Dengarkan perubahan status pesanan secara live
-      orderChannel = supabase
-        .channel(`order-detail-${orderId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "orders",
-            filter: `id=eq.${orderId}`,
-          },
-          (payload) => {
-            console.log("Realtime update diterima:", payload.new);
-            setOrder(payload.new);
-          },
-        )
-        .subscribe();
+      if (orderError || !orderData) {
+        showToast("Pesanan tidak ditemukan.", "error");
+        router.push("/");
+        return;
+      }
+
+      setOrder(orderData);
+    } catch (err: any) {
+      console.error("Error fetching order:", err);
+    } finally {
+      setLoading(false);
     }
-
-    return () => {
-      if (orderChannel) {
-        supabase.removeChannel(orderChannel);
-      }
-    };
   }, [orderId, router, supabase]);
 
-  // Unggah Bukti Pembayaran ke Supabase Storage (Bucket: payment-proofs)
-  const handleUploadProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  useEffect(() => {
+    fetchOrderDetail();
 
-    if (file.size > 5 * 1024 * 1024) {
-      alert("Ukuran berkas terlalu besar. Maksimal 5MB.");
+    const handleWindowFocus = () => {
+      fetchOrderDetail();
+    };
+
+    window.addEventListener("focus", handleWindowFocus);
+    return () => window.removeEventListener("focus", handleWindowFocus);
+  }, [fetchOrderDetail]);
+
+  // Realtime Listener
+  useEffect(() => {
+    if (!orderId) return;
+
+    const uniqueChannelTopic = `cust-order-${orderId}-${Math.random().toString(36).substring(2, 7)}`;
+    const channel = supabase
+      .channel(uniqueChannelTopic)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "orders",
+          filter: `id=eq.${orderId}`,
+        },
+        (payload) => {
+          if (payload.new) {
+            setOrder(payload.new);
+            showToast("Status pesanan telah diperbarui oleh Dapur!", "success");
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [orderId, supabase]);
+
+  // Fungsi Unggah Bukti Transfer QRIS
+  const handleUploadProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!proofFile) {
+      showToast("Pilih berkas foto bukti pembayaran terlebih dahulu.", "error");
       return;
     }
 
     setUploading(true);
-
     try {
-      const fileExt = file.name.split(".").pop();
-      const filePath = `${orderId}-${Date.now()}.${fileExt}`;
+      const fileExt = proofFile.name.split(".").pop();
+      const fileName = `proof_${order.id}_${Date.now()}.${fileExt}`;
+      const filePath = `payment_proofs/${fileName}`;
 
-      // 1. Upload ke Bucket Supabase Storage
       const { error: uploadError } = await supabase.storage
-        .from("payment-proofs")
-        .upload(filePath, file);
+        .from("payments")
+        .upload(filePath, proofFile, { upsert: true });
 
-      if (uploadError) {
-        console.error("Upload Error:", uploadError);
-        alert("Gagal mengunggah bukti pembayaran: " + uploadError.message);
-        return;
-      }
+      if (uploadError) throw uploadError;
 
-      // 2. Ambil Public URL gambar
       const {
         data: { publicUrl },
-      } = supabase.storage.from("payment-proofs").getPublicUrl(filePath);
+      } = supabase.storage.from("payments").getPublicUrl(filePath);
 
-      // 3. Simpan URL ke tabel orders & ubah status pesanan
-      const { data: updatedOrder, error: updateError } = await supabase
+      const { error: updateError } = await supabase
         .from("orders")
         .update({
           payment_proof_url: publicUrl,
-          status: "awaiting_verification",
+          status: "pending",
         })
-        .eq("id", orderId)
-        .select()
-        .single();
+        .eq("id", order.id);
 
-      if (updateError) {
-        alert("Gagal memperbarui status pesanan.");
-        return;
-      }
+      if (updateError) throw updateError;
 
-      setOrder(updatedOrder);
-      alert("Bukti pembayaran berhasil dikirim! Menunggu konfirmasi admin.");
+      setOrder({
+        ...order,
+        payment_proof_url: publicUrl,
+        status: "pending",
+      });
+
+      setShowUploadModal(false);
+      setProofFile(null);
+      showToast(
+        "Bukti pembayaran berhasil diunggah! Menunggu verifikasi admin.",
+        "success",
+      );
     } catch (err: any) {
-      console.error("Unexpected Exception:", err);
-      alert("Terjadi kesalahan sistem saat unggah bukti.");
+      showToast(`Gagal mengunggah bukti: ${err.message}`, "error");
     } finally {
       setUploading(false);
     }
@@ -156,7 +179,9 @@ export default function CustomerOrderDetailPage() {
   if (!order) return null;
 
   const isPickup = order.order_method === "pickup";
-  const shortId = `#MQL-${order.id.slice(0, 5).toUpperCase()}`;
+  const shortId = isPickup
+    ? `#MQLP-${order.id.slice(0, 5).toUpperCase()}`
+    : `#MQLD-${order.id.slice(0, 5).toUpperCase()}`;
 
   const formattedDate = order.created_at
     ? new Date(order.created_at).toLocaleDateString("id-ID", {
@@ -165,85 +190,138 @@ export default function CustomerOrderDetailPage() {
         month: "short",
         year: "numeric",
       })
-    : "Minggu, 20 Sep 2026";
+    : "Kamis, 29 Okt 2026";
 
-  const quantity = order.quantity || 1;
-  const totalPrice = order.total_price || 0;
-
-  const deliveryFee =
-    order.delivery_fee || order.shipping_cost || (!isPickup ? 5000 : 0);
-  const subtotalItems =
-    order.subtotal || totalPrice - (isPickup ? 0 : deliveryFee);
-
-  const mapsLinkOrAddress =
-    order.google_maps_link ||
-    order.maps_url ||
-    order.map_link ||
-    order.shipping_address ||
-    order.address ||
-    order.delivery_address ||
-    order.destination ||
-    order.alamat ||
-    order.location;
-
-  // Render Label Status Pembayaran
-  const renderPaymentStatusLabel = () => {
+  const renderCustomerPaymentStatus = () => {
+    if (order.status === "dibatalkan") {
+      return <span className="text-red-600 font-bold">Dibatalkan</span>;
+    }
     if (order.payment_method === "tunai") {
-      return (
-        <span className="font-bold text-amber-600">
-          Tunai (Bayar di Tempat)
-        </span>
-      );
+      return <span className="text-amber-600 font-bold">Tunai (COD)</span>;
     }
-    if (order.status === "paid" || order.status === "settlement") {
-      return (
-        <span className="font-bold text-emerald-600">
-          Lunas (QRIS Diverifikasi)
-        </span>
-      );
-    }
-    if (order.status === "awaiting_verification" || order.payment_proof_url) {
-      return (
-        <span className="font-bold text-blue-600">
+    if (
+      order.status === "pending" ||
+      order.status === "awaiting_verification"
+    ) {
+      return order.payment_proof_url ? (
+        <span className="text-blue-600 font-bold">
           Menunggu Verifikasi Admin
         </span>
+      ) : (
+        <span className="text-red-500 font-bold">Belum Diunggah (QRIS)</span>
       );
     }
-    return <span className="font-bold text-red-500">Belum Dibayar (QRIS)</span>;
+    return <span className="text-emerald-600 font-bold">Lunas (QRIS)</span>;
   };
 
   return (
-    <div className="min-h-screen bg-background font-sans pb-24 pt-24 animate-fadeIn">
+    <div className="min-h-screen bg-background font-sans pb-24 pt-20 animate-fadeIn relative">
       <Navbar user={currentUser} profile={userProfile} alwaysSolid={true} />
 
-      <main className="max-w-2xl mx-auto px-4 pt-4 font-sans">
+      {/* TOAST NOTIFIKASI */}
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-fadeIn">
+          <div
+            className={`px-5 py-3 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 ${
+              toast.type === "success" ? "bg-emerald-600" : "bg-red-600"
+            }`}
+          >
+            <span>{toast.type === "success" ? "✓" : "⚠️"}</span>
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
+
+      <main className="max-w-2xl mx-auto px-4 pt-6 font-sans">
         <div className="mb-4">
           <button
             type="button"
             onClick={() => router.push("/")}
             className="w-10 h-10 bg-white border border-gray-200 rounded-xl flex items-center justify-center text-text-main shadow-xs hover:bg-gray-50 transition"
-            title="Kembali"
+            title="Kembali ke Beranda"
           >
             ←
           </button>
         </div>
 
+        {/* Kartu Struk Kustomer */}
         <div className="max-w-md mx-auto bg-white rounded-2xl p-6 sm:p-8 shadow-xs border border-gray-200 space-y-6">
           <div className="text-center">
             <span className="font-serif text-3xl font-bold tracking-wider text-text-main block">
               M
             </span>
-            <h1 className="text-lg font-black tracking-wider uppercase mt-0.5">
-              <span className="text-warning">MAQLU</span>
-              <span className="text-primary">PASTINA</span>
+            <h1 className="text-lg font-black tracking-wider text-primary uppercase mt-0.5">
+              MAQLUPASTINA
             </h1>
           </div>
 
           <hr className="border-t border-dashed border-gray-200" />
 
-          {/* SECTION 1: STATUS PESANAN */}
+          {/* 1. BOX BUKTI PEMBAYARAN (DITAMPILKAN DI ATAS SEBELUM STATUS) */}
+          {order.payment_method === "qris" && order.status !== "dibatalkan" && (
+            <div
+              className={`border rounded-2xl p-4 space-y-3 ${
+                order.status === "pending" ||
+                order.status === "awaiting_verification"
+                  ? "bg-amber-50/70 border-amber-200/80"
+                  : "bg-emerald-50/70 border-emerald-200/80"
+              }`}
+            >
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-bold text-text-main uppercase tracking-wider">
+                  {order.status === "pending" ||
+                  order.status === "awaiting_verification"
+                    ? "Bukti Terunggah"
+                    : "✓ Pembayaran Terverifikasi"}
+                </span>
+                <span className="text-[10px] bg-white border border-gray-200 text-text-main font-extrabold px-2 py-0.5 rounded-full">
+                  QRIS
+                </span>
+              </div>
+
+              <p className="text-[11px] text-text-main/80">
+                {order.status === "pending" ||
+                order.status === "awaiting_verification"
+                  ? order.payment_proof_url
+                    ? "Bukti transfer telah diterima. Dapur sedang memverifikasi pembayaran Anda."
+                    : "Silakan unggah foto bukti transfer QRIS Anda untuk diproses oleh dapur."
+                  : "Pembayaran Anda telah terverifikasi lunas oleh Admin."}
+              </p>
+
+              <div className="flex gap-2">
+                {order.payment_proof_url && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewProofUrl(order.payment_proof_url)}
+                    className="flex-1 py-2 bg-white border border-gray-200 text-text-main text-xs font-bold rounded-xl hover:bg-gray-50 transition shadow-xs"
+                  >
+                    🔍 Lihat Bukti
+                  </button>
+                )}
+
+                {(order.status === "pending" ||
+                  order.status === "awaiting_verification") && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUploadModal(true)}
+                    className="flex-1 py-2 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition shadow-xs"
+                  >
+                    {order.payment_proof_url ? "Ubah Bukti" : "Unggah Bukti"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 2. SECTION STATUS PESANAN */}
           <div className="space-y-4">
             <h2 className="text-sm font-bold text-text-main">Status Pesanan</h2>
+
+            {order.status === "dibatalkan" && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-bold p-3 rounded-xl text-center">
+                🚫 Pesanan ini telah DIBATALKAN oleh Admin.
+              </div>
+            )}
 
             <div className="space-y-1 text-xs text-text-main/70">
               <div className="flex justify-between">
@@ -252,151 +330,98 @@ export default function CustomerOrderDetailPage() {
               </div>
               <div className="flex justify-between">
                 <span>Status Pembayaran:</span>
-                {renderPaymentStatusLabel()}
+                {renderCustomerPaymentStatus()}
               </div>
             </div>
 
-            {/* Linimasa / Timeline Status */}
-            <div className="pt-2">
-              <div className="relative flex items-center justify-between px-2">
-                <div className="absolute left-6 right-6 h-[2px] bg-gray-200 -z-0" />
-                <div
-                  className={`absolute left-6 h-[2px] bg-primary transition-all duration-300 -z-0 ${
-                    order.status === "selesai"
-                      ? "right-6"
-                      : order.status === "siap_diambil" ||
-                          order.status === "diantar"
-                        ? "w-1/2"
-                        : "w-0"
-                  }`}
-                />
-
-                <div className="flex flex-col items-center gap-1.5 z-10">
-                  <div className="w-3.5 h-3.5 rounded-full bg-primary ring-2 ring-white" />
-                  <span className="text-[11px] font-bold text-primary">
-                    Diproses
-                  </span>
-                </div>
-
-                <div className="flex flex-col items-center gap-1.5 z-10">
+            {/* Stepper Status Kustomer */}
+            {order.status !== "dibatalkan" && (
+              <div className="pt-2">
+                <div className="relative flex items-center justify-between px-2">
+                  <div className="absolute left-6 right-6 h-[2px] bg-gray-200 -z-0" />
                   <div
-                    className={`w-3.5 h-3.5 rounded-full ring-2 ring-white transition ${
-                      order.status === "siap_diambil" ||
-                      order.status === "diantar" ||
+                    className={`absolute left-6 h-[2px] bg-primary transition-all duration-500 -z-0 ${
                       order.status === "selesai"
-                        ? "bg-primary"
-                        : "bg-gray-300"
+                        ? "right-6"
+                        : order.status === "siap_diambil" ||
+                            order.status === "diantar"
+                          ? "w-1/2"
+                          : "w-0"
                     }`}
                   />
-                  <span
-                    className={`text-[11px] font-semibold ${
-                      order.status === "siap_diambil" ||
-                      order.status === "diantar"
-                        ? "text-primary font-bold"
-                        : "text-text-main/40"
-                    }`}
-                  >
-                    {isPickup ? "Siap diambil" : "Diantar"}
-                  </span>
-                </div>
 
-                <div className="flex flex-col items-center gap-1.5 z-10">
-                  <div
-                    className={`w-3.5 h-3.5 rounded-full ring-2 ring-white transition ${
-                      order.status === "selesai" ? "bg-primary" : "bg-gray-300"
-                    }`}
-                  />
-                  <span
-                    className={`text-[11px] font-semibold ${
-                      order.status === "selesai"
-                        ? "text-primary font-bold"
-                        : "text-text-main/40"
-                    }`}
-                  >
-                    Selesai
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SECTION MODUL PEMBAYARAN QRIS STATIS */}
-          {order.payment_method === "qris" &&
-            order.status !== "paid" &&
-            order.status !== "settlement" && (
-              <>
-                <hr className="border-t border-dashed border-gray-200" />
-                <div className="bg-primary/5 p-5 rounded-2xl border border-primary/20 space-y-4 text-center">
-                  <div className="flex items-center justify-center gap-2">
-                    <span className="text-xs bg-primary text-white font-extrabold px-2.5 py-0.5 rounded-md uppercase tracking-wider">
-                      QRIS Statis
+                  <div className="flex flex-col items-center gap-1.5 z-10">
+                    <div
+                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                        order.status === "diproses" ||
+                        order.status === "siap_diambil" ||
+                        order.status === "diantar" ||
+                        order.status === "selesai"
+                          ? "bg-primary"
+                          : "bg-gray-300"
+                      }`}
+                    />
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        order.status === "diproses" ||
+                        order.status === "pending" ||
+                        order.status === "awaiting_verification"
+                          ? "text-primary font-bold"
+                          : "text-text-main/40"
+                      }`}
+                    >
+                      Diproses
                     </span>
                   </div>
 
-                  <p className="text-xs text-text-main/70">
-                    Silakan scan QRIS di bawah ini sebesar{" "}
-                    <strong className="text-primary font-bold block text-sm mt-0.5">
-                      Rp{totalPrice.toLocaleString("id-ID")}
-                    </strong>
-                  </p>
-
-                  {/* Gambar QRIS Statis */}
-                  <div className="flex justify-center py-2">
-                    <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-xs">
-                      <Image
-                        src="/qris-statis.png"
-                        alt="Kode QRIS Maqlupastina"
-                        width={220}
-                        height={220}
-                        className="object-contain rounded-lg"
-                      />
-                    </div>
+                  <div className="flex flex-col items-center gap-1.5 z-10">
+                    <div
+                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                        order.status === "siap_diambil" ||
+                        order.status === "diantar" ||
+                        order.status === "selesai"
+                          ? "bg-primary"
+                          : "bg-gray-300"
+                      }`}
+                    />
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        order.status === "siap_diambil" ||
+                        order.status === "diantar"
+                          ? "text-primary font-bold"
+                          : "text-text-main/40"
+                      }`}
+                    >
+                      {isPickup ? "Siap diambil" : "Sedang Diantar"}
+                    </span>
                   </div>
 
-                  {/* Form Unggah Bukti Transfer */}
-                  <div className="pt-2 text-left space-y-2 border-t border-gray-200/60">
-                    <label className="block text-[11px] font-bold text-text-main uppercase tracking-wider">
-                      {order.payment_proof_url
-                        ? "Perbarui Bukti Transfer"
-                        : "Unggah Bukti Transfer"}
-                    </label>
-
-                    {order.payment_proof_url && (
-                      <div className="mb-2 p-2.5 bg-white rounded-xl border border-blue-100 flex items-center justify-between text-xs">
-                        <span className="text-blue-600 font-semibold">
-                          ✓ Bukti terunggah (Menunggu Verifikasi)
-                        </span>
-                        <a
-                          href={order.payment_proof_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-primary underline font-bold"
-                        >
-                          Lihat Bukti
-                        </a>
-                      </div>
-                    )}
-
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleUploadProof}
-                      disabled={uploading}
-                      className="block w-full text-xs text-text-main/70 file:mr-3 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-primary file:text-white hover:file:opacity-90 file:cursor-pointer disabled:opacity-50"
+                  <div className="flex flex-col items-center gap-1.5 z-10">
+                    <div
+                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                        order.status === "selesai"
+                          ? "bg-primary"
+                          : "bg-gray-300"
+                      }`}
                     />
-                    {uploading && (
-                      <p className="text-xs text-primary font-semibold animate-pulse pt-1">
-                        Mengunggah gambar bukti transfer...
-                      </p>
-                    )}
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        order.status === "selesai"
+                          ? "text-primary font-bold"
+                          : "text-text-main/40"
+                      }`}
+                    >
+                      Selesai
+                    </span>
                   </div>
                 </div>
-              </>
+              </div>
             )}
+          </div>
 
           <hr className="border-t border-dashed border-gray-200" />
 
-          {/* SECTION 2: PENGAMBILAN / PENGANTARAN */}
+          {/* Rincian Kustomer & Lokasi */}
           <div className="space-y-3">
             <h2 className="text-sm font-bold text-text-main">
               {isPickup ? "Pengambilan (Pick Up)" : "Pengantaran (SaPaYu)"}
@@ -412,47 +437,41 @@ export default function CustomerOrderDetailPage() {
 
               <div className="flex justify-between items-center">
                 <span>No. Whatsapp:</span>
-                <a
-                  href={`https://wa.me/${(order.phone || "").replace(/[^0-9]/g, "")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary font-semibold hover:underline flex items-center gap-1"
-                >
-                  <span className="text-[10px]">🟢</span> {order.phone || "-"}
-                </a>
+                <span className="font-semibold text-text-main">
+                  🟢 {order.phone || "-"}
+                </span>
               </div>
 
               <div className="flex justify-between items-start">
                 <span>{isPickup ? "Outlet:" : "Alamat:"}</span>
-                <span className="font-semibold text-text-main text-right max-w-[200px]">
+                <div className="text-right">
                   {isPickup ? (
-                    "📍 Outlet Maqlupastina"
-                  ) : mapsLinkOrAddress ? (
-                    mapsLinkOrAddress.startsWith("http") ||
-                    mapsLinkOrAddress.includes("maps") ? (
-                      <a
-                        href={mapsLinkOrAddress}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-primary font-bold underline hover:opacity-80 transition flex items-center justify-end gap-1"
-                      >
-                        📍 Buka Google Maps
-                      </a>
-                    ) : (
-                      `📍 ${mapsLinkOrAddress}`
-                    )
+                    <span className="font-semibold text-text-main">
+                      📍 Outlet Utama Mataram
+                    </span>
+                  ) : order.google_maps_link ? (
+                    <a
+                      href={order.google_maps_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-bold underline block"
+                    >
+                      📍 Buka Titik Maps Kustomer ↗
+                    </a>
                   ) : (
-                    <span className="text-warning italic">
-                      Alamat belum diisi
+                    <span className="font-semibold text-text-main">
+                      {order.detail_address || "Alamat manual"}
                     </span>
                   )}
-                </span>
+                </div>
               </div>
 
               <div className="flex justify-between">
-                <span>Jadwal:</span>
+                <span>Jadwal / Waktu:</span>
                 <span className="font-semibold text-text-main text-right">
                   {formattedDate}
+                  <br />
+                  (08.00 - 11.00 WITA)
                 </span>
               </div>
             </div>
@@ -460,55 +479,137 @@ export default function CustomerOrderDetailPage() {
 
           <hr className="border-t border-dashed border-gray-200" />
 
-          {/* SECTION 3: RINGKASAN ITEM & PEMBAYARAN */}
+          {/* Ringkasan Item & Pembayaran */}
           <div className="space-y-3">
             <h2 className="text-sm font-bold text-text-main">
               Ringkasan Item & Pembayaran
             </h2>
 
-            <div className="space-y-2 text-xs pt-1">
-              <div className="flex justify-between text-text-main">
-                <span className="font-semibold">{quantity}x Maqluba</span>
-                <span className="font-semibold">
-                  Rp{subtotalItems.toLocaleString("id-ID")}
-                </span>
-              </div>
-
-              {!isPickup && deliveryFee > 0 && (
-                <div className="flex justify-between text-text-main/70">
-                  <span>Ongkos Kirim</span>
-                  <span className="font-semibold">
-                    Rp{deliveryFee.toLocaleString("id-ID")}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex justify-between text-sm font-bold text-text-main pt-2 border-t border-gray-100">
-                <span>Total</span>
-                <span>Rp{totalPrice.toLocaleString("id-ID")}</span>
-              </div>
+            <div className="flex justify-between items-center text-xs font-semibold text-text-main pt-1">
+              <span>{order.quantity || 1}x Maqluba</span>
+              <span>Rp{(order.total_price || 0).toLocaleString("id-ID")}</span>
             </div>
-          </div>
 
-          <hr className="border-t border-dashed border-gray-200" />
-
-          {/* SECTION 4: BANTUAN & HUBUNGI DAPUR */}
-          <div className="space-y-3 pt-1 text-center">
-            <p className="text-[11px] text-warning">
-              Jika mengalami kendala mendesak, Anda dapat langsung menghubungi
-              Dapur.
-            </p>
-            <a
-              href="https://wa.me/628123456789"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block w-full py-3 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/5 transition shadow-xs"
-            >
-              Hubungi Dapur
-            </a>
+            <div className="flex justify-between text-sm font-bold text-text-main pt-3 border-t border-gray-100">
+              <span>Total Pembayaran</span>
+              <span>Rp{(order.total_price || 0).toLocaleString("id-ID")}</span>
+            </div>
           </div>
         </div>
       </main>
+
+      {/* MODAL UNGGAH BUKTI PEMBAYARAN */}
+      {showUploadModal && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-fadeIn"
+          onClick={() => setShowUploadModal(false)}
+        >
+          <div
+            className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center">
+              <h3 className="text-sm font-bold text-text-main">
+                Unggah Bukti Transfer QRIS
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowUploadModal(false)}
+                className="w-7 h-7 rounded-full bg-gray-100 text-text-main font-bold flex items-center justify-center text-xs hover:bg-gray-200"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadProof} className="space-y-4">
+              <div className="border-2 border-dashed border-gray-200 rounded-2xl p-4 text-center hover:border-primary/50 transition">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files[0]) {
+                      setProofFile(e.target.files[0]);
+                    }
+                  }}
+                  className="hidden"
+                  id="proof-file-input"
+                />
+                <label
+                  htmlFor="proof-file-input"
+                  className="cursor-pointer space-y-2 block"
+                >
+                  <div className="text-2xl">📸</div>
+                  <span className="text-xs font-bold text-primary block">
+                    {proofFile ? proofFile.name : "Pilih Foto Bukti Transfer"}
+                  </span>
+                  <span className="text-[10px] text-text-main/50 block">
+                    Format: JPG, PNG, WEBP (Maks 5MB)
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(false)}
+                  className="flex-1 py-2.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={uploading || !proofFile}
+                  className="flex-1 py-2.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition disabled:opacity-50"
+                >
+                  {uploading ? "Mengunggah..." : "Kirim Bukti"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PRATINJAU BUKTI PEMBAYARAN */}
+      {previewProofUrl && (
+        <div
+          className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-fadeIn"
+          onClick={() => setPreviewProofUrl(null)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-white rounded-3xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center">
+              <h3 className="text-xs font-bold text-text-main uppercase tracking-wider">
+                Bukti Transfer QRIS
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPreviewProofUrl(null)}
+                className="w-8 h-8 rounded-full bg-gray-100 text-text-main font-bold flex items-center justify-center hover:bg-gray-200 transition text-xs"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="w-full max-h-[65vh] min-h-[240px] rounded-2xl overflow-hidden bg-gray-50 border border-gray-200 flex items-center justify-center">
+              <img
+                src={previewProofUrl}
+                alt="Bukti Transfer QRIS"
+                className="max-w-full max-h-[65vh] object-contain rounded-xl"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPreviewProofUrl(null)}
+              className="w-full py-2.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

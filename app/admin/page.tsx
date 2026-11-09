@@ -14,7 +14,9 @@ export default function AdminDashboardPage() {
     "Memulai verifikasi admin...",
   );
   const [orders, setOrders] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<"proses" | "selesai">("proses");
+  const [activeTab, setActiveTab] = useState<
+    "proses" | "selesai" | "dibatalkan"
+  >("proses");
   const [isBatchOpen, setIsBatchOpen] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
@@ -32,6 +34,30 @@ export default function AdminDashboardPage() {
     "all",
   );
 
+  // State Pop-up Modal Konfirmasi Pertanyaan Custom
+  const [modalConfig, setModalConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel: string;
+    variant: "danger" | "primary" | "emerald";
+    onConfirm: () => void;
+  } | null>(null);
+
+  // State Notifikasi Toast Custom
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error";
+  } | null>(null);
+
+  const showToast = (
+    message: string,
+    type: "success" | "error" = "success",
+  ) => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
+
   useEffect(() => {
     let channel: ReturnType<typeof supabase.channel> | null = null;
 
@@ -44,7 +70,8 @@ export default function AdminDashboardPage() {
         } = await supabase.auth.getUser();
 
         if (authError || !user) {
-          setStatusMessage("Sesi login tidak ditemukan.");
+          setStatusMessage("Sesi login tidak ditemukan. Mengalihkan...");
+          setTimeout(() => router.push("/"), 1500);
           return;
         }
 
@@ -58,13 +85,14 @@ export default function AdminDashboardPage() {
           .single();
 
         if (profileError || profileData?.role !== "admin") {
-          setStatusMessage("Akses Ditolak: Bukan Admin.");
+          setStatusMessage("Akses Ditolak: Anda bukan Admin. Mengalihkan...");
+          setTimeout(() => router.push("/"), 1500);
           return;
         }
 
         setProfile(profileData);
 
-        // Ambil Status Global Delivery, Batch, & Kapasitas Porsi dari Tabel Settings
+        // Ambil Settings
         const { data: settingData } = await supabase
           .from("settings")
           .select("key, value")
@@ -73,14 +101,18 @@ export default function AdminDashboardPage() {
         if (settingData) {
           settingData.forEach((setting) => {
             if (setting.key === "delivery_active") {
-              setIsDeliveryActive(setting.value);
+              setIsDeliveryActive(
+                setting.value === true || setting.value === "true",
+              );
             }
             if (setting.key === "batch_open") {
-              setIsBatchOpen(setting.value);
+              setIsBatchOpen(
+                setting.value === true || setting.value === "true",
+              );
             }
             if (setting.key === "total_batch_portions") {
               const val = Number(setting.value);
-              if (!isNaN(val)) {
+              if (!isNaN(val) && val > 0) {
                 setTotalBatchPortions(val);
                 setTempCapacity(val.toString());
               }
@@ -95,15 +127,15 @@ export default function AdminDashboardPage() {
           .order("created_at", { ascending: false });
 
         if (!ordersError && ordersData) {
-          // Filter duplikasi data awal jika ada ID ganda dari query
           const uniqueOrders = Array.from(
             new Map(ordersData.map((item) => [item.id, item])).values(),
           );
           setOrders(uniqueOrders);
         }
+
         setLoading(false);
 
-        // REALTIME BULLETPROOF DENGAN PROTEKSI DEDUPLIKASI STATE
+        // Realtime Subscription
         const uniqueChannelTopic = `admin-orders-${Math.random().toString(36).substring(2, 9)}`;
 
         channel = supabase
@@ -126,12 +158,17 @@ export default function AdminDashboardPage() {
                 setOrders((prev) =>
                   prev.map((o) => (o.id === payload.new.id ? payload.new : o)),
                 );
+              } else if (payload.eventType === "DELETE") {
+                setOrders((prev) =>
+                  prev.filter((o) => o.id !== payload.old.id),
+                );
               }
             },
           )
           .subscribe();
       } catch (err: any) {
         console.error("Error in initAdmin:", err);
+        setLoading(false);
       }
     };
 
@@ -144,41 +181,55 @@ export default function AdminDashboardPage() {
     };
   }, [router, supabase]);
 
-  // Fungsi Toggle Global Delivery
+  // Toggle Delivery (SaPaYu)
   const toggleDelivery = async () => {
     const nextVal = !isDeliveryActive;
     const { error } = await supabase
       .from("settings")
-      .update({ value: nextVal, updated_at: new Date() })
-      .eq("key", "delivery_active");
+      .upsert(
+        { key: "delivery_active", value: nextVal, updated_at: new Date() },
+        { onConflict: "key" },
+      );
 
     if (!error) {
       setIsDeliveryActive(nextVal);
+      showToast(
+        nextVal ? "Metode SaPaYu (Delivery) AKTIF." : "Metode SaPaYu NONAKTIF.",
+        "success",
+      );
     } else {
-      alert(`Gagal memperbarui status delivery: ${error.message}`);
+      showToast(`Gagal memperbarui status delivery: ${error.message}`, "error");
     }
   };
 
-  // Fungsi Toggle Buka/Tutup Batch
+  // Toggle Batch PO
   const toggleBatch = async () => {
     const nextVal = !isBatchOpen;
     const { error } = await supabase
       .from("settings")
-      .update({ value: nextVal, updated_at: new Date() })
-      .eq("key", "batch_open");
+      .upsert(
+        { key: "batch_open", value: nextVal, updated_at: new Date() },
+        { onConflict: "key" },
+      );
 
     if (!error) {
       setIsBatchOpen(nextVal);
+      showToast(
+        nextVal
+          ? "Status Batch PO berhasil DIBUKA."
+          : "Status Batch PO berhasil DITUTUP.",
+        "success",
+      );
     } else {
-      alert(`Gagal memperbarui status batch: ${error.message}`);
+      showToast(`Gagal memperbarui status batch: ${error.message}`, "error");
     }
   };
 
-  // Fungsi Menyimpan Kapasitas Porsi Batch Baru ke Database
+  // Simpan Kapasitas Porsi Batch
   const handleSaveCapacity = async () => {
     const newCap = parseInt(tempCapacity, 10);
     if (isNaN(newCap) || newCap < 1) {
-      alert("Masukkan jumlah kapasitas porsi minimal 1.");
+      showToast("Masukkan jumlah kapasitas porsi minimal 1.", "error");
       return;
     }
 
@@ -192,13 +243,16 @@ export default function AdminDashboardPage() {
     if (!error) {
       setTotalBatchPortions(newCap);
       setIsEditingCapacity(false);
-      alert("Kapasitas batch berhasil diperbarui!");
+      showToast(
+        `Kapasitas batch berhasil diatur ke ${newCap} porsi.`,
+        "success",
+      );
     } else {
-      alert(`Gagal memperbarui kapasitas batch: ${error.message}`);
+      showToast(`Gagal memperbarui kapasitas batch: ${error.message}`, "error");
     }
   };
 
-  // Helper Komponen Badge Status Visual
+  // Helper Badge Status Visual
   const getStatusBadge = (
     status: string,
     isPickup: boolean,
@@ -209,15 +263,18 @@ export default function AdminDashboardPage() {
     let badgeColor = "bg-gray-100 text-gray-800";
     let label = status;
 
-    if (
+    if (status === "dibatalkan") {
+      badgeColor = "bg-red-100 text-red-800 border border-red-200 font-bold";
+      label = "🚫 Dibatalkan";
+    } else if (
       status === "awaiting_verification" ||
       (status === "pending" && hasProof)
     ) {
       badgeColor =
-        "bg-blue-100 text-blue-800 border border-blue-200 animate-pulse";
-      label = "Verifikasi Bukti QRIS";
+        "bg-amber-100 text-amber-900 border border-amber-300 animate-pulse font-bold";
+      label = "⚠️ Verifikasi Bukti QRIS";
     } else if (status === "pending") {
-      badgeColor = "bg-amber-100 text-amber-800 border border-amber-200";
+      badgeColor = "bg-amber-50 text-amber-700 border border-amber-200";
       label = "Menunggu Diproses";
     } else if (status === "diproses") {
       badgeColor = "bg-blue-100 text-blue-800 border border-blue-200";
@@ -252,24 +309,40 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // Helper Render Status Pembayaran Pesanan
+  // Helper Status Pembayaran
   const renderPaymentStatusText = (order: any) => {
+    if (order.status === "dibatalkan") {
+      return <span className="text-red-600 font-bold">Dibatalkan</span>;
+    }
     if (order.payment_method === "tunai") {
       return <span className="text-amber-600 font-bold">Tunai (COD)</span>;
     }
-    if (order.status === "paid" || order.status === "settlement") {
-      return <span className="text-emerald-600 font-bold">Lunas (QRIS)</span>;
-    }
-    if (order.status === "awaiting_verification" || order.payment_proof_url) {
+    if (
+      order.status === "awaiting_verification" ||
+      (order.status === "pending" && order.payment_proof_url)
+    ) {
       return (
-        <span className="text-blue-600 font-bold">Perlu Verifikasi Bukti</span>
+        <span className="text-amber-600 font-bold">Perlu Verifikasi Bukti</span>
       );
+    }
+    if (
+      order.status === "paid" ||
+      order.status === "settlement" ||
+      order.status !== "pending"
+    ) {
+      return <span className="text-emerald-600 font-bold">Lunas (QRIS)</span>;
     }
     return <span className="text-red-500 font-bold">Belum Dibayar (QRIS)</span>;
   };
 
-  // Kalkulasi statistik batch & omzet
-  const totalOrderedPortions = orders.reduce(
+  // FILTER OMZET & PORSI VALID (Mengabaikan pesanan yang dibatalkan & QRIS pending)
+  const validPaidOrders = orders.filter((o) => {
+    if (o.status === "dibatalkan") return false;
+    if (o.payment_method === "qris" && o.status === "pending") return false;
+    return true;
+  });
+
+  const totalOrderedPortions = validPaidOrders.reduce(
     (sum, o) => sum + (o.quantity || 0),
     0,
   );
@@ -277,24 +350,33 @@ export default function AdminDashboardPage() {
     0,
     totalBatchPortions - totalOrderedPortions,
   );
-  const progressPercentage = Math.min(
-    100,
-    ((totalBatchPortions - remainingPortions) / totalBatchPortions) * 100,
-  );
+  const progressPercentage =
+    totalBatchPortions > 0 ? (remainingPortions / totalBatchPortions) * 100 : 0;
 
-  const totalOmzet = orders.reduce((sum, o) => sum + (o.total_price || 0), 0);
-  const qrisOmzet = orders
+  const totalOmzet = validPaidOrders.reduce(
+    (sum, o) => sum + (o.total_price || 0),
+    0,
+  );
+  const qrisOmzet = validPaidOrders
     .filter((o) => o.payment_method === "qris")
     .reduce((sum, o) => sum + (o.total_price || 0), 0);
-  const tunaiOmzet = orders
+  const tunaiOmzet = validPaidOrders
     .filter((o) => o.payment_method === "tunai")
     .reduce((sum, o) => sum + (o.total_price || 0), 0);
 
-  // Filter daftar pesanan
-  const inProgressOrders = orders.filter((o) => o.status !== "selesai");
+  // KELOMPOK TAB PESANAN
+  const inProgressOrders = orders.filter(
+    (o) => o.status !== "selesai" && o.status !== "dibatalkan",
+  );
   const completedOrders = orders.filter((o) => o.status === "selesai");
+  const canceledOrders = orders.filter((o) => o.status === "dibatalkan");
+
   const baseTabOrders =
-    activeTab === "proses" ? inProgressOrders : completedOrders;
+    activeTab === "proses"
+      ? inProgressOrders
+      : activeTab === "selesai"
+        ? completedOrders
+        : canceledOrders;
 
   const displayedOrders = baseTabOrders.filter((o) => {
     const matchesSearch =
@@ -309,63 +391,87 @@ export default function AdminDashboardPage() {
     return matchesSearch && matchesMethod;
   });
 
-  // FUNGSI BULK UPDATE
-  const handleBulkUpdateStatus = async (
+  // Eksekusi Bulk Update
+  const executeBulkUpdateStatus = async (
     stage: "proses" | "siap_antar" | "selesai",
-    labelAction: string,
   ) => {
-    if (inProgressOrders.length === 0) {
-      alert("Tidak ada pesanan aktif yang dapat diperbarui.");
-      return;
-    }
-
-    const confirmMsg = `Yakin ingin mengubah status SEMUA pesanan aktif (${inProgressOrders.length} pesanan) menjadi "${labelAction}"?`;
-    if (!window.confirm(confirmMsg)) return;
-
     setActionLoading(true);
     try {
-      let updatedOrders = [...orders];
-
-      for (const order of inProgressOrders) {
-        let targetStatus = order.status;
-
-        if (stage === "proses") {
-          targetStatus = "diproses";
-        } else if (stage === "siap_antar") {
-          targetStatus =
-            order.order_method === "pickup" ? "siap_diambil" : "diantar";
-        } else if (stage === "selesai") {
-          targetStatus = "selesai";
-        }
-
-        const { error } = await supabase
+      if (stage === "proses") {
+        const ids = inProgressOrders.map((o) => o.id);
+        await supabase
           .from("orders")
-          .update({ status: targetStatus })
-          .eq("id", order.id);
+          .update({ status: "diproses" })
+          .in("id", ids);
+      } else if (stage === "siap_antar") {
+        const pickupIds = inProgressOrders
+          .filter((o) => o.order_method === "pickup")
+          .map((o) => o.id);
+        const sapayuIds = inProgressOrders
+          .filter((o) => o.order_method === "sapayu")
+          .map((o) => o.id);
 
-        if (!error) {
-          const idx = updatedOrders.findIndex((o) => o.id === order.id);
-          if (idx !== -1) {
-            updatedOrders[idx] = {
-              ...updatedOrders[idx],
-              status: targetStatus,
-            };
-          }
+        if (pickupIds.length > 0) {
+          await supabase
+            .from("orders")
+            .update({ status: "siap_diambil" })
+            .in("id", pickupIds);
         }
+        if (sapayuIds.length > 0) {
+          await supabase
+            .from("orders")
+            .update({ status: "diantar" })
+            .in("id", sapayuIds);
+        }
+      } else if (stage === "selesai") {
+        const ids = inProgressOrders.map((o) => o.id);
+        await supabase
+          .from("orders")
+          .update({ status: "selesai" })
+          .in("id", ids);
       }
 
-      setOrders(updatedOrders);
+      const { data: refreshedData } = await supabase
+        .from("orders")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (refreshedData) setOrders(refreshedData);
+      showToast(
+        "Aksi massal berhasil diterapkan ke seluruh pesanan aktif!",
+        "success",
+      );
     } catch (err: any) {
-      alert(`Terjadi kesalahan sistem: ${err.message}`);
+      showToast(`Terjadi kesalahan sistem: ${err.message}`, "error");
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Fungsi Export CSV
+  // Trigger Modal Konfirmasi Aksi Massal
+  const triggerBulkUpdateStatus = (
+    stage: "proses" | "siap_antar" | "selesai",
+    labelAction: string,
+  ) => {
+    if (inProgressOrders.length === 0) {
+      showToast("Tidak ada pesanan aktif yang dapat diperbarui.", "error");
+      return;
+    }
+
+    setModalConfig({
+      isOpen: true,
+      title: `Aksi Massal: ${labelAction}`,
+      message: `Yakin ingin mengubah status SEMUA pesanan aktif (${inProgressOrders.length} pesanan) menjadi "${labelAction}"?`,
+      confirmLabel: "Ya, Terapkan Semua",
+      variant: stage === "selesai" ? "emerald" : "primary",
+      onConfirm: () => executeBulkUpdateStatus(stage),
+    });
+  };
+
+  // Export CSV
   const handleExportCSV = () => {
     if (orders.length === 0) {
-      alert("Tidak ada data pesanan untuk diexport.");
+      showToast("Tidak ada data pesanan untuk diexport.", "error");
       return;
     }
 
@@ -407,6 +513,7 @@ export default function AdminDashboardPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    showToast("Data pesanan berhasil diexport ke CSV!", "success");
   };
 
   if (loading) {
@@ -431,14 +538,28 @@ export default function AdminDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background font-sans pb-28 pt-24">
+    <div className="min-h-screen bg-background font-sans pb-28 pt-24 relative">
       <Navbar user={user} profile={profile} alwaysSolid={true} />
+
+      {/* POP-UP TOAST NOTIFICATION */}
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-fadeIn">
+          <div
+            className={`px-5 py-3 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 ${
+              toast.type === "success" ? "bg-emerald-600" : "bg-red-600"
+            }`}
+          >
+            <span>{toast.type === "success" ? "✓" : "⚠️"}</span>
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-6xl mx-auto px-6 pt-6 font-sans">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 font-sans">
           {/* KOLOM KIRI (4 COLS): STATUS BATCH & OMZET */}
           <div className="lg:col-span-4 flex flex-col gap-6 font-sans">
-            {/* KARTU 1: Status Batch, Kapasitas Porsi, & Toggle Switch Delivery */}
+            {/* KARTU 1: Status Batch & Capacity */}
             <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans flex flex-col justify-between">
               <div className="space-y-4 font-sans">
                 <div className="flex justify-between items-center font-sans">
@@ -457,16 +578,21 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
+                {/* DATES DINAMIS HARI INI */}
                 <div className="font-sans">
                   <span className="text-xs text-text-main/60 block font-sans">
                     Jadwal PO:
                   </span>
-                  <p className="text-sm font-bold text-text-main font-sans">
-                    Rabu, 16 September 2026
+                  <p className="text-sm font-bold text-text-main font-sans capitalize">
+                    {new Date().toLocaleDateString("id-ID", {
+                      weekday: "long",
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
                   </p>
                 </div>
 
-                {/* Indikator Kuota Porsi dengan Opsi Atur Kapasitas */}
                 <div className="font-sans space-y-2">
                   <div className="flex justify-between items-center text-xs font-bold text-text-main font-sans">
                     <span className="text-text-main/60">
@@ -490,7 +616,6 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  {/* Form Input Edit Kapasitas Batch */}
                   {isEditingCapacity && (
                     <div className="flex items-center gap-2 pt-1 font-sans">
                       <input
@@ -524,7 +649,6 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {/* TOMBOL SWITCH METODE DELIVERY */}
                 <div className="pt-3 border-t border-gray-100 flex items-center justify-between font-sans">
                   <div>
                     <span className="text-xs font-extrabold text-text-main block font-sans">
@@ -567,7 +691,7 @@ export default function AdminDashboardPage() {
               </button>
             </div>
 
-            {/* KARTU 2: Total Omzet Batch Hari Ini */}
+            {/* KARTU 2: Total Omzet Valid */}
             <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans flex flex-col justify-between">
               <div className="space-y-4 font-sans">
                 <h2 className="text-2xl font-bold text-text-main leading-tight font-sans">
@@ -580,7 +704,7 @@ export default function AdminDashboardPage() {
 
                 <div className="space-y-1.5 text-xs text-text-main/70 font-sans border-t border-gray-100 pt-3">
                   <div className="flex justify-between font-sans">
-                    <span>QRIS:</span>
+                    <span>QRIS (Terverifikasi):</span>
                     <span className="font-bold text-text-main font-sans">
                       Rp{qrisOmzet.toLocaleString("id-ID")}
                     </span>
@@ -603,19 +727,19 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          {/* KOLOM KANAN (8 COLS): DAFTAR PESANAN AKTIF */}
+          {/* KOLOM KANAN (8 COLS): DAFTAR PESANAN */}
           <div className="lg:col-span-8 font-sans">
             <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans h-[760px] flex flex-col">
               <div className="shrink-0 font-sans">
                 <h2 className="text-2xl font-bold text-text-main mb-4 font-sans text-center">
-                  Daftar Pesanan Aktif
+                  Daftar Pesanan Dapur
                 </h2>
 
-                {/* Tab Navigasi */}
+                {/* Tab Navigasi 3 Kategori */}
                 <div className="flex border-b border-gray-200 mb-4 font-sans">
                   <button
                     onClick={() => setActiveTab("proses")}
-                    className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
                       activeTab === "proses"
                         ? "border-primary text-primary"
                         : "border-transparent text-text-main/50 hover:text-text-main"
@@ -625,13 +749,23 @@ export default function AdminDashboardPage() {
                   </button>
                   <button
                     onClick={() => setActiveTab("selesai")}
-                    className={`flex-1 py-3 text-sm font-bold text-center border-b-2 transition font-sans ${
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
                       activeTab === "selesai"
                         ? "border-primary text-primary"
                         : "border-transparent text-text-main/50 hover:text-text-main"
                     }`}
                   >
                     Selesai ({completedOrders.length})
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("dibatalkan")}
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
+                      activeTab === "dibatalkan"
+                        ? "border-red-500 text-red-600"
+                        : "border-transparent text-text-main/50 hover:text-text-main"
+                    }`}
+                  >
+                    Dibatalkan ({canceledOrders.length})
                   </button>
                 </div>
 
@@ -678,7 +812,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {/* PANEL AKSI MASSAL */}
+                {/* PANEL AKSI MASSAL (HANYA MUNCUL DI TAB DALAM PROSES) */}
                 {activeTab === "proses" && (
                   <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl mb-4 flex flex-col sm:flex-row items-center justify-between gap-3 font-sans">
                     <span className="text-xs font-bold text-text-main font-sans">
@@ -687,7 +821,7 @@ export default function AdminDashboardPage() {
                     <div className="flex items-center gap-2 w-full sm:w-auto font-sans">
                       <button
                         onClick={() =>
-                          handleBulkUpdateStatus("proses", "Sedang Diproses")
+                          triggerBulkUpdateStatus("proses", "Sedang Diproses")
                         }
                         disabled={actionLoading}
                         className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/10 transition font-sans shadow-xs disabled:opacity-50"
@@ -696,7 +830,10 @@ export default function AdminDashboardPage() {
                       </button>
                       <button
                         onClick={() =>
-                          handleBulkUpdateStatus("siap_antar", "Siap / Diantar")
+                          triggerBulkUpdateStatus(
+                            "siap_antar",
+                            "Siap / Diantar",
+                          )
                         }
                         disabled={actionLoading}
                         className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-amber-500 text-amber-700 text-xs font-bold rounded-xl hover:bg-amber-50 transition font-sans shadow-xs disabled:opacity-50"
@@ -705,7 +842,7 @@ export default function AdminDashboardPage() {
                       </button>
                       <button
                         onClick={() =>
-                          handleBulkUpdateStatus("selesai", "Selesai")
+                          triggerBulkUpdateStatus("selesai", "Selesai")
                         }
                         disabled={actionLoading}
                         className="flex-1 sm:flex-none px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition font-sans shadow-xs disabled:opacity-50"
@@ -717,7 +854,7 @@ export default function AdminDashboardPage() {
                 )}
               </div>
 
-              {/* Daftar Kartu Pesanan */}
+              {/* List Kartu Pesanan */}
               {displayedOrders.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center p-8 text-center font-sans">
                   <p className="text-sm text-text-main/50 font-sans">
@@ -793,6 +930,67 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       </main>
+
+      {/* POP-UP MODAL PERTANYAAN KONFIRMASI CUSTOM */}
+      {modalConfig && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs transition-opacity animate-fadeIn"
+          onClick={() => setModalConfig(null)}
+        >
+          <div
+            className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center font-sans"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-bold ${
+                modalConfig.variant === "danger"
+                  ? "bg-red-100 text-red-600"
+                  : modalConfig.variant === "emerald"
+                    ? "bg-emerald-100 text-emerald-600"
+                    : "bg-primary/10 text-primary"
+              }`}
+            >
+              ❓
+            </div>
+
+            <h3 className="text-base font-bold text-text-main">
+              {modalConfig.title}
+            </h3>
+
+            <p className="text-xs text-text-main/70 leading-relaxed">
+              {modalConfig.message}
+            </p>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setModalConfig(null)}
+                className="flex-1 py-2.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-sans"
+              >
+                Batal
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const action = modalConfig.onConfirm;
+                  setModalConfig(null);
+                  action();
+                }}
+                className={`flex-1 py-2.5 text-white text-xs font-bold rounded-xl transition shadow-xs font-sans ${
+                  modalConfig.variant === "danger"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : modalConfig.variant === "emerald"
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-primary hover:opacity-90"
+                }`}
+              >
+                {modalConfig.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -45,14 +45,12 @@ export default function CheckoutPage() {
   const foodTotal = quantity * pricePerPortion;
   const totalPayment = quantity > 0 ? foodTotal + shippingFee : 0;
 
-  // DINAMIS: Menggunakan state untuk kuota dari database settings
+  // State untuk kuota dari database settings
   const [totalPortions, setTotalPortions] = useState(30);
   const [remainingPortions, setRemainingPortions] = useState(30);
 
   const progressPercentage =
-    totalPortions > 0
-      ? ((totalPortions - remainingPortions) / totalPortions) * 100
-      : 0;
+    totalPortions > 0 ? (remainingPortions / totalPortions) * 100 : 0;
   const isQuotaExceeded = quantity > remainingPortions;
 
   // State Global Toggle Delivery dari Database
@@ -119,35 +117,7 @@ export default function CheckoutPage() {
     }
   }, [orderMethod]);
 
-  // Pengecekan Global Toggle Delivery & Kapasitas Batch dari Supabase Settings
-  useEffect(() => {
-    const checkSettings = async () => {
-      const { data: settingsData } = await supabase
-        .from("settings")
-        .select("key, value")
-        .in("key", ["delivery_active", "total_batch_portions"]);
-
-      if (settingsData) {
-        settingsData.forEach((setting) => {
-          if (setting.key === "delivery_active") {
-            setIsDeliveryAllowed(setting.value);
-            if (!setting.value && orderMethod === "sapayu") {
-              setOrderMethod("pickup");
-            }
-          }
-          if (setting.key === "total_batch_portions") {
-            const val = Number(setting.value);
-            if (!isNaN(val) && val > 0) {
-              setTotalPortions(val);
-            }
-          }
-        });
-      }
-    };
-
-    checkSettings();
-  }, [supabase, orderMethod]);
-
+  // Fetch Data Checkout & Quota Presisi
   useEffect(() => {
     const fetchCheckoutData = async () => {
       const {
@@ -173,26 +143,57 @@ export default function CheckoutPage() {
         if (profileData.phone) setPhone(profileData.phone);
       }
 
-      // Hitung sisa kuota secara dinamis dari tabel orders
-      const { data: ordersData, error: ordersError } = await supabase
-        .from("orders")
-        .select("quantity");
+      // Ambil Pengaturan Dapur & Hitung Sisa Kuota
+      const { data: settingsData } = await supabase
+        .from("settings")
+        .select("key, value")
+        .in("key", ["delivery_active", "total_batch_portions"]);
 
-      if (!ordersError && ordersData) {
-        const totalOrdered = ordersData.reduce(
+      let currentTotal = totalPortions;
+      if (settingsData) {
+        settingsData.forEach((setting) => {
+          if (setting.key === "delivery_active") {
+            const active = setting.value === true || setting.value === "true";
+            setIsDeliveryAllowed(active);
+            if (!active && orderMethod === "sapayu") {
+              setOrderMethod("pickup");
+            }
+          }
+          if (setting.key === "total_batch_portions") {
+            const val = Number(setting.value);
+            if (!isNaN(val) && val > 0) {
+              currentTotal = val;
+              setTotalPortions(val);
+            }
+          }
+        });
+      }
+
+      // Hitung porsi terpakai (hanya pesanan valid: mengabaikan dibatalkan & QRIS pending)
+      const { data: ordersData } = await supabase
+        .from("orders")
+        .select("status, quantity, payment_method");
+
+      if (ordersData) {
+        const activeOrders = ordersData.filter((o) => {
+          if (o.status === "dibatalkan") return false;
+          if (o.payment_method === "qris" && o.status === "pending")
+            return false;
+          return true;
+        });
+
+        const totalOrdered = activeOrders.reduce(
           (sum, order) => sum + (order.quantity || 0),
           0,
         );
-        setRemainingPortions((prev) =>
-          Math.max(0, totalPortions - totalOrdered),
-        );
+        setRemainingPortions(Math.max(0, currentTotal - totalOrdered));
       }
 
       setLoading(false);
     };
 
     fetchCheckoutData();
-  }, [router, supabase, totalPortions]);
+  }, [router, supabase, orderMethod, totalPortions]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,11 +201,6 @@ export default function CheckoutPage() {
 
     if (quantity <= 0) {
       alert("Silakan pilih jumlah porsi minimal 1.");
-      return;
-    }
-
-    if (isQuotaExceeded) {
-      alert("Jumlah porsi melebihi sisa kuota yang tersedia.");
       return;
     }
 
@@ -218,6 +214,46 @@ export default function CheckoutPage() {
     setSubmitting(true);
 
     try {
+      // VERIFIKASI STOK INSTAN SEBELUM INSERT DATA
+      const { data: latestSettings } = await supabase
+        .from("settings")
+        .select("value")
+        .eq("key", "total_batch_portions")
+        .single();
+
+      const currentTotalCap = Number(latestSettings?.value || totalPortions);
+
+      const { data: latestOrders, error: fetchOrderError } = await supabase
+        .from("orders")
+        .select("status, quantity, payment_method");
+
+      if (fetchOrderError) throw fetchOrderError;
+
+      const activeOrders = (latestOrders || []).filter((o) => {
+        if (o.status === "dibatalkan") return false;
+        if (o.payment_method === "qris" && o.status === "pending") return false;
+        return true;
+      });
+
+      const usedPortions = activeOrders.reduce(
+        (sum, o) => sum + (o.quantity || 0),
+        0,
+      );
+      const freshRemainingPortions = Math.max(
+        0,
+        currentTotalCap - usedPortions,
+      );
+
+      if (quantity > freshRemainingPortions) {
+        alert(
+          `Maaf, porsi yang Anda minta (${quantity}) melebihi sisa kuota yang tersedia (${freshRemainingPortions} porsi).`,
+        );
+        setRemainingPortions(freshRemainingPortions);
+        setSubmitting(false);
+        return;
+      }
+
+      // EKSEKUSI INSERT JIKA KUOTA DIJAMIN AMAN
       const { data: insertedOrder, error } = await supabase
         .from("orders")
         .insert({
@@ -247,8 +283,12 @@ export default function CheckoutPage() {
         return;
       }
 
-      alert("Pesanan berhasil dibuat! Menuju rincian pesanan.");
-      router.push(`/order/${insertedOrder.id}`);
+      // Redirection otomatis
+      if (paymentMethod === "qris") {
+        router.push(`/order/${insertedOrder.id}/pay`);
+      } else {
+        router.push(`/order/${insertedOrder.id}`);
+      }
     } catch (err: any) {
       console.error("Unexpected Exception:", err);
       alert(`Terjadi kesalahan sistem: ${err.message || String(err)}`);
