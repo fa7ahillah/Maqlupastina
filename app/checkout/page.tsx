@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import dynamic from "next/dynamic";
@@ -35,7 +35,7 @@ export default function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<"qris" | "tunai">("qris");
 
   // State pengaturan & kuota dari database
-  const [pricePerPortion, setPricePerPortion] = useState(10000);
+  const [pricePerPortion, setPricePerPortion] = useState(15000);
   const [totalPortions, setTotalPortions] = useState(30);
   const [remainingPortions, setRemainingPortions] = useState(30);
   const [isBatchOpen, setIsBatchOpen] = useState(true);
@@ -57,33 +57,10 @@ export default function CheckoutPage() {
     }
   }, [orderMethod]);
 
-  // Fetch data awal satu kali saat halaman dimuat
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchCheckoutData = async () => {
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
-
-      if (!currentUser) {
-        router.replace("/");
-        return;
-      }
-
-      if (!isMounted) return;
-      setUser(currentUser);
-
-      const [
-        { data: profileData },
-        { data: settingsData },
-        { data: quotaData, error: quotaError },
-      ] = await Promise.all([
-        supabase
-          .from("users")
-          .select("nick_name, phone, role")
-          .eq("id", currentUser.id)
-          .single(),
+  // Fungsi sinkronisasi pengaturan & kuota batch (dipakai saat awal & Realtime)
+  const syncBatchAndQuota = useCallback(async () => {
+    const [{ data: settingsData }, { data: quotaData, error: quotaError }] =
+      await Promise.all([
         supabase
           .from("settings")
           .select("key, value")
@@ -96,6 +73,70 @@ export default function CheckoutPage() {
         supabase.rpc("get_batch_quota"),
       ]);
 
+    if (settingsData) {
+      settingsData.forEach((setting) => {
+        if (setting.key === "batch_open") {
+          setIsBatchOpen(setting.value === true || setting.value === "true");
+        }
+        if (setting.key === "delivery_active") {
+          const active = setting.value === true || setting.value === "true";
+          setIsDeliveryAllowed(active);
+          if (!active) setOrderMethod("pickup");
+        }
+        if (setting.key === "total_batch_portions") {
+          const val = Number(setting.value);
+          if (!isNaN(val) && val > 0) {
+            setTotalPortions(val);
+          }
+        }
+        if (setting.key === "price_per_portion") {
+          const val = Number(setting.value);
+          if (!isNaN(val) && val > 0) {
+            setPricePerPortion(val);
+          }
+        }
+      });
+    }
+
+    if (!quotaError && Array.isArray(quotaData) && quotaData.length > 0) {
+      const { total_portions, remaining_portions } = quotaData[0];
+      if (typeof total_portions === "number" && total_portions > 0) {
+        setTotalPortions(total_portions);
+      }
+      if (typeof remaining_portions === "number") {
+        setRemainingPortions(Math.max(0, remaining_portions));
+      }
+    } else if (quotaError) {
+      console.error("Gagal mengambil kuota batch:", quotaError.message);
+    }
+  }, [supabase]);
+
+  // Fetch data awal & aktifkan Realtime listener saat halaman dimuat
+  useEffect(() => {
+    let isMounted = true;
+
+    const initCheckout = async () => {
+      const {
+        data: { user: currentUser },
+      } = await supabase.auth.getUser();
+
+      if (!currentUser) {
+        router.replace("/");
+        return;
+      }
+
+      if (!isMounted) return;
+      setUser(currentUser);
+
+      const [{ data: profileData }] = await Promise.all([
+        supabase
+          .from("users")
+          .select("nick_name, phone, role")
+          .eq("id", currentUser.id)
+          .single(),
+        syncBatchAndQuota(),
+      ]);
+
       if (!isMounted) return;
 
       if (profileData) {
@@ -104,52 +145,30 @@ export default function CheckoutPage() {
         if (profileData.phone) setPhone(profileData.phone);
       }
 
-      if (settingsData) {
-        settingsData.forEach((setting) => {
-          if (setting.key === "batch_open") {
-            setIsBatchOpen(setting.value === true || setting.value === "true");
-          }
-          if (setting.key === "delivery_active") {
-            const active = setting.value === true || setting.value === "true";
-            setIsDeliveryAllowed(active);
-            if (!active) setOrderMethod("pickup");
-          }
-          if (setting.key === "total_batch_portions") {
-            const val = Number(setting.value);
-            if (!isNaN(val) && val > 0) {
-              setTotalPortions(val);
-            }
-          }
-          if (setting.key === "price_per_portion") {
-            const val = Number(setting.value);
-            if (!isNaN(val) && val > 0) {
-              setPricePerPortion(val);
-            }
-          }
-        });
-      }
-
-      if (!quotaError && Array.isArray(quotaData) && quotaData.length > 0) {
-        const { total_portions, remaining_portions } = quotaData[0];
-        if (typeof total_portions === "number") {
-          setTotalPortions(total_portions);
-        }
-        if (typeof remaining_portions === "number") {
-          setRemainingPortions(Math.max(0, remaining_portions));
-        }
-      } else if (quotaError) {
-        console.error("Gagal mengambil kuota batch:", quotaError.message);
-      }
-
       setLoading(false);
     };
 
-    fetchCheckoutData();
+    initCheckout();
+
+    const channel = supabase
+      .channel("realtime-checkout-quota")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "settings" },
+        () => syncBatchAndQuota(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders" },
+        () => syncBatchAndQuota(),
+      )
+      .subscribe();
 
     return () => {
       isMounted = false;
+      supabase.removeChannel(channel);
     };
-  }, [router, supabase]);
+  }, [router, supabase, syncBatchAndQuota]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
