@@ -1,13 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/client";
 import Navbar from "@/app/components/Navbar";
 
+function formatBatchDateIndonesian(rawDate?: string): string {
+  if (!rawDate) return "Belum ditentukan";
+
+  const cleaned = String(rawDate).replace(/^"|"$/g, "").trim();
+  if (!cleaned) return "Belum ditentukan";
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
+  if (isoMatch) {
+    const [, year, month, day] = isoMatch;
+    const localDate = new Date(Number(year), Number(month) - 1, Number(day));
+    return new Intl.DateTimeFormat("id-ID", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(localDate);
+  }
+
+  return cleaned;
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [loading, setLoading] = useState(true);
   const [statusMessage, setStatusMessage] = useState(
@@ -23,6 +44,11 @@ export default function AdminDashboardPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [isDeliveryActive, setIsDeliveryActive] = useState(false);
 
+  // State Fitur: Jadwal Tanggal Batch
+  const [batchDate, setBatchDate] = useState<string>("");
+  const [isEditingDate, setIsEditingDate] = useState(false);
+  const [tempDate, setTempDate] = useState<string>("");
+
   // State Fitur: Kapasitas Batch / Stok Maksimal Porsi
   const [totalBatchPortions, setTotalBatchPortions] = useState<number>(30);
   const [isEditingCapacity, setIsEditingCapacity] = useState(false);
@@ -30,9 +56,9 @@ export default function AdminDashboardPage() {
 
   // State Fitur: Pencarian & Filter Metode
   const [searchQuery, setSearchQuery] = useState("");
-  const [methodFilter, setMethodFilter] = useState<"all" | "pickup" | "sapayu">(
-    "all",
-  );
+  const [methodFilter, setMethodFilter] = useState<
+    "all" | "pickup" | "delivery"
+  >("all");
 
   // State Pop-up Modal Konfirmasi Pertanyaan Custom
   const [modalConfig, setModalConfig] = useState<{
@@ -65,23 +91,23 @@ export default function AdminDashboardPage() {
       try {
         setStatusMessage("Mengecek sesi login pengguna...");
         const {
-          data: { user },
+          data: { user: currentUser },
           error: authError,
         } = await supabase.auth.getUser();
 
-        if (authError || !user) {
+        if (authError || !currentUser) {
           setStatusMessage("Sesi login tidak ditemukan. Mengalihkan...");
           setTimeout(() => router.push("/"), 1500);
           return;
         }
 
-        setUser(user);
+        setUser(currentUser);
 
         // Ambil Profil
         const { data: profileData, error: profileError } = await supabase
           .from("users")
           .select("*")
-          .eq("id", user.id)
+          .eq("id", currentUser.id)
           .single();
 
         if (profileError || profileData?.role !== "admin") {
@@ -96,7 +122,12 @@ export default function AdminDashboardPage() {
         const { data: settingData } = await supabase
           .from("settings")
           .select("key, value")
-          .in("key", ["delivery_active", "batch_open", "total_batch_portions"]);
+          .in("key", [
+            "delivery_active",
+            "batch_open",
+            "total_batch_portions",
+            "batch_date",
+          ]);
 
         if (settingData) {
           settingData.forEach((setting) => {
@@ -116,6 +147,13 @@ export default function AdminDashboardPage() {
                 setTotalBatchPortions(val);
                 setTempCapacity(val.toString());
               }
+            }
+            if (setting.key === "batch_date" && setting.value !== null) {
+              const cleaned = String(setting.value)
+                .replace(/^"|"$/g, "")
+                .trim();
+              setBatchDate(cleaned);
+              setTempDate(cleaned);
             }
           });
         }
@@ -181,7 +219,7 @@ export default function AdminDashboardPage() {
     };
   }, [router, supabase]);
 
-  // Toggle Delivery (SaPaYu)
+  // Toggle Delivery
   const toggleDelivery = async () => {
     const nextVal = !isDeliveryActive;
     const { error } = await supabase
@@ -194,7 +232,7 @@ export default function AdminDashboardPage() {
     if (!error) {
       setIsDeliveryActive(nextVal);
       showToast(
-        nextVal ? "Metode SaPaYu (Delivery) AKTIF." : "Metode SaPaYu NONAKTIF.",
+        nextVal ? "Metode Delivery AKTIF." : "Metode Delivery NONAKTIF.",
         "success",
       );
     } else {
@@ -222,6 +260,32 @@ export default function AdminDashboardPage() {
       );
     } else {
       showToast(`Gagal memperbarui status batch: ${error.message}`, "error");
+    }
+  };
+
+  // Simpan Tanggal Jadwal PO
+  const handleSaveBatchDate = async () => {
+    if (!tempDate.trim()) {
+      showToast("Pilih tanggal jadwal batch terlebih dahulu.", "error");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("settings")
+      .upsert(
+        { key: "batch_date", value: tempDate.trim(), updated_at: new Date() },
+        { onConflict: "key" },
+      );
+
+    if (!error) {
+      setBatchDate(tempDate.trim());
+      setIsEditingDate(false);
+      showToast(
+        `Jadwal PO diubah ke ${formatBatchDateIndonesian(tempDate.trim())}.`,
+        "success",
+      );
+    } else {
+      showToast(`Gagal menyimpan tanggal batch: ${error.message}`, "error");
     }
   };
 
@@ -258,7 +322,7 @@ export default function AdminDashboardPage() {
     isPickup: boolean,
     hasProof: boolean,
   ) => {
-    const prefix = isPickup ? "Pick Up" : "SaPaYu";
+    const prefix = isPickup ? "Pick Up" : "Delivery";
 
     let badgeColor = "bg-gray-100 text-gray-800";
     let label = status;
@@ -295,13 +359,13 @@ export default function AdminDashboardPage() {
     }
 
     return (
-      <div className="flex items-center gap-2 mt-1.5 font-sans">
-        <span className="text-xs font-semibold text-text-main/60 font-sans">
+      <div className="flex items-center gap-2 mt-1.5 font-arial">
+        <span className="text-xs font-semibold text-text-main/60 font-arial">
           {prefix}
         </span>
         <span className="text-text-main/30">•</span>
         <span
-          className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider font-sans ${badgeColor}`}
+          className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider font-arial ${badgeColor}`}
         >
           {label}
         </span>
@@ -407,8 +471,8 @@ export default function AdminDashboardPage() {
         const pickupIds = inProgressOrders
           .filter((o) => o.order_method === "pickup")
           .map((o) => o.id);
-        const sapayuIds = inProgressOrders
-          .filter((o) => o.order_method === "sapayu")
+        const deliveryIds = inProgressOrders
+          .filter((o) => o.order_method === "delivery")
           .map((o) => o.id);
 
         if (pickupIds.length > 0) {
@@ -417,11 +481,11 @@ export default function AdminDashboardPage() {
             .update({ status: "siap_diambil" })
             .in("id", pickupIds);
         }
-        if (sapayuIds.length > 0) {
+        if (deliveryIds.length > 0) {
           await supabase
             .from("orders")
             .update({ status: "diantar" })
-            .in("id", sapayuIds);
+            .in("id", deliveryIds);
         }
       } else if (stage === "selesai") {
         const ids = inProgressOrders.map((o) => o.id);
@@ -493,7 +557,7 @@ export default function AdminDashboardPage() {
       `"${o.phone || ""}"`,
       o.order_method,
       o.quantity,
-      o.total_price,
+      o.total_price ?? 0,
       o.payment_method,
       o.status,
       `"${new Date(o.created_at).toLocaleString("id-ID")}"`,
@@ -518,17 +582,17 @@ export default function AdminDashboardPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 font-sans text-center">
-        <div className="bg-white p-8 rounded-3xl border border-gray-100 shadow-lg max-w-md w-full space-y-4 font-sans">
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 font-arial text-center">
+        <div className="bg-white p-8 rounded-3xl border border-gray-100 shadow-lg max-w-md w-full space-y-4 font-arial">
           <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
-          <h2 className="text-lg font-bold text-text-main font-sans">
+          <h2 className="text-lg font-bold text-text-main font-arial">
             Verifikasi Akses Admin Dapur
           </h2>
-          <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 text-left font-sans">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-text-main/50 block mb-1 font-sans">
+          <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 text-left font-arial">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-text-main/50 block mb-1 font-arial">
               Status Diagnostik:
             </span>
-            <p className="text-xs font-mono font-bold text-text-main break-words font-sans">
+            <p className="text-xs font-mono font-bold text-text-main break-words font-arial">
               {statusMessage}
             </p>
           </div>
@@ -538,14 +602,14 @@ export default function AdminDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background font-sans pb-28 pt-24 relative">
+    <div className="min-h-screen bg-background font-arial pb-28 pt-24 relative">
       <Navbar user={user} profile={profile} alwaysSolid={true} />
 
       {/* POP-UP TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-fadeIn">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-fadeIn font-arial">
           <div
-            className={`px-5 py-3 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 ${
+            className={`px-5 py-3 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 font-arial ${
               toast.type === "success" ? "bg-emerald-600" : "bg-red-600"
             }`}
           >
@@ -555,19 +619,19 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-6 pt-6 font-sans">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 font-sans">
+      <main className="max-w-6xl mx-auto px-6 pt-6 font-arial">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 font-arial">
           {/* KOLOM KIRI (4 COLS): STATUS BATCH & OMZET */}
-          <div className="lg:col-span-4 flex flex-col gap-6 font-sans">
+          <div className="lg:col-span-4 flex flex-col gap-6 font-arial">
             {/* KARTU 1: Status Batch & Capacity */}
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans flex flex-col justify-between">
-              <div className="space-y-4 font-sans">
-                <div className="flex justify-between items-center font-sans">
-                  <h2 className="text-2xl font-bold text-text-main font-sans">
+            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-arial flex flex-col justify-between">
+              <div className="space-y-4 font-arial">
+                <div className="flex justify-between items-center font-arial">
+                  <h2 className="text-2xl font-bold text-text-main font-arial">
                     Status Batch
                   </h2>
                   <span
-                    className={`text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 font-sans ${
+                    className={`text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 font-arial ${
                       isBatchOpen
                         ? "bg-emerald-100 text-emerald-800"
                         : "bg-red-100 text-red-800"
@@ -578,23 +642,58 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                {/* DATES DINAMIS HARI INI */}
-                <div className="font-sans">
-                  <span className="text-xs text-text-main/60 block font-sans">
-                    Jadwal PO:
-                  </span>
-                  <p className="text-sm font-bold text-text-main font-sans capitalize">
-                    {new Date().toLocaleDateString("id-ID", {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    })}
+                {/* PENGATURAN TANGGAL JADWAL PO */}
+                <div className="font-arial space-y-1.5">
+                  <div className="flex items-center justify-between font-arial">
+                    <span className="text-xs text-text-main/60 font-arial">
+                      Jadwal PO:
+                    </span>
+                    {!isEditingDate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTempDate(batchDate);
+                          setIsEditingDate(true);
+                        }}
+                        className="text-primary hover:underline text-[11px] font-bold font-arial"
+                      >
+                        [Atur Tanggal]
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-sm font-bold text-text-main font-arial capitalize">
+                    {formatBatchDateIndonesian(batchDate)}
                   </p>
+
+                  {isEditingDate && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 font-arial">
+                      <input
+                        type="date"
+                        value={tempDate}
+                        onChange={(e) => setTempDate(e.target.value)}
+                        className="px-3 py-1.5 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveBatchDate}
+                        className="px-3 py-1.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition shadow-xs font-arial"
+                      >
+                        Simpan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingDate(false)}
+                        className="px-2.5 py-1.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-arial"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="font-sans space-y-2">
-                  <div className="flex justify-between items-center text-xs font-bold text-text-main font-sans">
+                <div className="font-arial space-y-2">
+                  <div className="flex justify-between items-center text-xs font-bold text-text-main font-arial">
                     <span className="text-text-main/60">
                       Porsi yang tersisa
                     </span>
@@ -604,11 +703,12 @@ export default function AdminDashboardPage() {
                       </span>
                       {!isEditingCapacity && (
                         <button
+                          type="button"
                           onClick={() => {
                             setTempCapacity(totalBatchPortions.toString());
                             setIsEditingCapacity(true);
                           }}
-                          className="text-primary hover:underline text-[11px] font-bold"
+                          className="text-primary hover:underline text-[11px] font-bold font-arial"
                         >
                           [Atur]
                         </button>
@@ -617,44 +717,46 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {isEditingCapacity && (
-                    <div className="flex items-center gap-2 pt-1 font-sans">
+                    <div className="flex items-center gap-2 pt-1 font-arial">
                       <input
                         type="number"
                         min="1"
                         value={tempCapacity}
                         onChange={(e) => setTempCapacity(e.target.value)}
-                        className="w-24 px-3 py-1.5 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main"
+                        className="w-24 px-3 py-1.5 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
                         placeholder="Maks porsi"
                       />
                       <button
+                        type="button"
                         onClick={handleSaveCapacity}
-                        className="px-3 py-1.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition shadow-xs"
+                        className="px-3 py-1.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition shadow-xs font-arial"
                       >
                         Simpan
                       </button>
                       <button
+                        type="button"
                         onClick={() => setIsEditingCapacity(false)}
-                        className="px-2.5 py-1.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition"
+                        className="px-2.5 py-1.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-arial"
                       >
                         Batal
                       </button>
                     </div>
                   )}
 
-                  <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden font-sans">
+                  <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden font-arial">
                     <div
-                      className="h-full bg-amber-500 rounded-full transition-all duration-300 font-sans"
+                      className="h-full bg-amber-500 rounded-full transition-all duration-300 font-arial"
                       style={{ width: `${progressPercentage}%` }}
                     />
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-gray-100 flex items-center justify-between font-sans">
+                <div className="pt-3 border-t border-gray-100 flex items-center justify-between font-arial">
                   <div>
-                    <span className="text-xs font-extrabold text-text-main block font-sans">
-                      Metode Delivery (SaPaYu)
+                    <span className="text-xs font-extrabold text-text-main block font-arial">
+                      Metode Delivery
                     </span>
-                    <span className="text-[11px] text-text-main/60 block font-sans">
+                    <span className="text-[11px] text-text-main/60 block font-arial">
                       {isDeliveryActive
                         ? "Aktif untuk kustomer"
                         : "Dinonaktifkan"}
@@ -681,7 +783,7 @@ export default function AdminDashboardPage() {
 
               <button
                 onClick={toggleBatch}
-                className={`w-full mt-6 py-2.5 rounded-xl border text-xs font-bold transition font-sans ${
+                className={`w-full mt-6 py-2.5 rounded-xl border text-xs font-bold transition font-arial ${
                   isBatchOpen
                     ? "border-red-300 text-red-600 hover:bg-red-50"
                     : "border-emerald-300 text-emerald-600 hover:bg-emerald-50"
@@ -692,26 +794,26 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* KARTU 2: Total Omzet Valid */}
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans flex flex-col justify-between">
-              <div className="space-y-4 font-sans">
-                <h2 className="text-2xl font-bold text-text-main leading-tight font-sans">
+            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-arial flex flex-col justify-between">
+              <div className="space-y-4 font-arial">
+                <h2 className="text-2xl font-bold text-text-main leading-tight font-arial">
                   Total Omzet Batch Hari Ini
                 </h2>
 
-                <div className="text-2xl font-extrabold text-emerald-700 font-sans">
+                <div className="text-2xl font-extrabold text-emerald-700 font-arial">
                   Rp{totalOmzet.toLocaleString("id-ID")}
                 </div>
 
-                <div className="space-y-1.5 text-xs text-text-main/70 font-sans border-t border-gray-100 pt-3">
-                  <div className="flex justify-between font-sans">
+                <div className="space-y-1.5 text-xs text-text-main/70 font-arial border-t border-gray-100 pt-3">
+                  <div className="flex justify-between font-arial">
                     <span>QRIS (Terverifikasi):</span>
-                    <span className="font-bold text-text-main font-sans">
+                    <span className="font-bold text-text-main font-arial">
                       Rp{qrisOmzet.toLocaleString("id-ID")}
                     </span>
                   </div>
-                  <div className="flex justify-between font-sans">
+                  <div className="flex justify-between font-arial">
                     <span>Tunai:</span>
-                    <span className="font-bold text-text-main font-sans">
+                    <span className="font-bold text-text-main font-arial">
                       Rp{tunaiOmzet.toLocaleString("id-ID")}
                     </span>
                   </div>
@@ -720,7 +822,7 @@ export default function AdminDashboardPage() {
 
               <button
                 onClick={handleExportCSV}
-                className="w-full mt-6 py-2.5 rounded-xl border border-primary text-primary text-xs font-bold hover:bg-primary/5 transition font-sans"
+                className="w-full mt-6 py-2.5 rounded-xl border border-primary text-primary text-xs font-bold hover:bg-primary/5 transition font-arial"
               >
                 Export CSV
               </button>
@@ -728,18 +830,18 @@ export default function AdminDashboardPage() {
           </div>
 
           {/* KOLOM KANAN (8 COLS): DAFTAR PESANAN */}
-          <div className="lg:col-span-8 font-sans">
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-sans h-[760px] flex flex-col">
-              <div className="shrink-0 font-sans">
-                <h2 className="text-2xl font-bold text-text-main mb-4 font-sans text-center">
+          <div className="lg:col-span-8 font-arial">
+            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 font-arial h-[760px] flex flex-col">
+              <div className="shrink-0 font-arial">
+                <h2 className="text-2xl font-bold text-text-main mb-4 font-arial text-center">
                   Daftar Pesanan Dapur
                 </h2>
 
                 {/* Tab Navigasi 3 Kategori */}
-                <div className="flex border-b border-gray-200 mb-4 font-sans">
+                <div className="flex border-b border-gray-200 mb-4 font-arial">
                   <button
                     onClick={() => setActiveTab("proses")}
-                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-arial ${
                       activeTab === "proses"
                         ? "border-primary text-primary"
                         : "border-transparent text-text-main/50 hover:text-text-main"
@@ -749,7 +851,7 @@ export default function AdminDashboardPage() {
                   </button>
                   <button
                     onClick={() => setActiveTab("selesai")}
-                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-arial ${
                       activeTab === "selesai"
                         ? "border-primary text-primary"
                         : "border-transparent text-text-main/50 hover:text-text-main"
@@ -759,7 +861,7 @@ export default function AdminDashboardPage() {
                   </button>
                   <button
                     onClick={() => setActiveTab("dibatalkan")}
-                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-sans ${
+                    className={`flex-1 py-3 text-xs sm:text-sm font-bold text-center border-b-2 transition font-arial ${
                       activeTab === "dibatalkan"
                         ? "border-red-500 text-red-600"
                         : "border-transparent text-text-main/50 hover:text-text-main"
@@ -770,18 +872,18 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {/* Kotak Pencarian & Filter Metode */}
-                <div className="flex flex-col sm:flex-row gap-3 mb-4 font-sans">
+                <div className="flex flex-col sm:flex-row gap-3 mb-4 font-arial">
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari nama pemesan atau nomor WA..."
-                    className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-sans bg-gray-50/50"
+                    className="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial bg-gray-50/50"
                   />
-                  <div className="flex gap-1.5 p-1 bg-gray-50 rounded-xl border border-gray-200 font-sans shrink-0">
+                  <div className="flex gap-1.5 p-1 bg-gray-50 rounded-xl border border-gray-200 font-arial shrink-0">
                     <button
                       onClick={() => setMethodFilter("all")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-arial ${
                         methodFilter === "all"
                           ? "bg-primary text-white shadow-xs"
                           : "text-text-main/60 hover:text-text-main"
@@ -791,7 +893,7 @@ export default function AdminDashboardPage() {
                     </button>
                     <button
                       onClick={() => setMethodFilter("pickup")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-arial ${
                         methodFilter === "pickup"
                           ? "bg-primary text-white shadow-xs"
                           : "text-text-main/60 hover:text-text-main"
@@ -800,31 +902,31 @@ export default function AdminDashboardPage() {
                       Pickup
                     </button>
                     <button
-                      onClick={() => setMethodFilter("sapayu")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-sans ${
-                        methodFilter === "sapayu"
+                      onClick={() => setMethodFilter("delivery")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition font-arial ${
+                        methodFilter === "delivery"
                           ? "bg-primary text-white shadow-xs"
                           : "text-text-main/60 hover:text-text-main"
                       }`}
                     >
-                      SaPaYu
+                      Delivery
                     </button>
                   </div>
                 </div>
 
                 {/* PANEL AKSI MASSAL (HANYA MUNCUL DI TAB DALAM PROSES) */}
                 {activeTab === "proses" && (
-                  <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl mb-4 flex flex-col sm:flex-row items-center justify-between gap-3 font-sans">
-                    <span className="text-xs font-bold text-text-main font-sans">
+                  <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl mb-4 flex flex-col sm:flex-row items-center justify-between gap-3 font-arial">
+                    <span className="text-xs font-bold text-text-main font-arial">
                       ⚡ Aksi Massal ({inProgressOrders.length} Pesanan Aktif):
                     </span>
-                    <div className="flex items-center gap-2 w-full sm:w-auto font-sans">
+                    <div className="flex items-center gap-2 w-full sm:w-auto font-arial">
                       <button
                         onClick={() =>
                           triggerBulkUpdateStatus("proses", "Sedang Diproses")
                         }
                         disabled={actionLoading}
-                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/10 transition font-sans shadow-xs disabled:opacity-50"
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/10 transition font-arial shadow-xs disabled:opacity-50"
                       >
                         Proses Semua
                       </button>
@@ -836,7 +938,7 @@ export default function AdminDashboardPage() {
                           )
                         }
                         disabled={actionLoading}
-                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-amber-500 text-amber-700 text-xs font-bold rounded-xl hover:bg-amber-50 transition font-sans shadow-xs disabled:opacity-50"
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-white border border-amber-500 text-amber-700 text-xs font-bold rounded-xl hover:bg-amber-50 transition font-arial shadow-xs disabled:opacity-50"
                       >
                         Siap/Antar Semua
                       </button>
@@ -845,7 +947,7 @@ export default function AdminDashboardPage() {
                           triggerBulkUpdateStatus("selesai", "Selesai")
                         }
                         disabled={actionLoading}
-                        className="flex-1 sm:flex-none px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition font-sans shadow-xs disabled:opacity-50"
+                        className="flex-1 sm:flex-none px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition font-arial shadow-xs disabled:opacity-50"
                       >
                         Selesaikan Semua
                       </button>
@@ -856,15 +958,15 @@ export default function AdminDashboardPage() {
 
               {/* List Kartu Pesanan */}
               {displayedOrders.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center p-8 text-center font-sans">
-                  <p className="text-sm text-text-main/50 font-sans">
+                <div className="flex-1 flex items-center justify-center p-8 text-center font-arial">
+                  <p className="text-sm text-text-main/50 font-arial">
                     {searchQuery || methodFilter !== "all"
                       ? "Tidak ada pesanan yang sesuai dengan filter atau pencarian."
                       : "Tidak ada pesanan di kategori ini."}
                   </p>
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-4 font-sans">
+                <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-4 font-arial">
                   {displayedOrders.map((order, index) => {
                     const isPickup = order.order_method === "pickup";
                     const shortId = isPickup
@@ -877,32 +979,33 @@ export default function AdminDashboardPage() {
                       <div
                         key={`${order.id}-${index}`}
                         onClick={() => router.push(`/admin/order/${order.id}`)}
-                        className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm hover:border-primary/50 hover:bg-gray-50/40 transition cursor-pointer font-sans flex flex-col md:flex-row md:items-center justify-between gap-4"
+                        className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm hover:border-primary/50 hover:bg-gray-50/40 transition cursor-pointer font-arial flex flex-col md:flex-row md:items-center justify-between gap-4"
                       >
-                        <div className="space-y-1 font-sans">
+                        <div className="space-y-1 font-arial">
                           <div className="flex items-center gap-2 font-sans">
-                            <span className="font-extrabold text-sm text-text-main font-sans">
+                            <span className="font-extrabold text-sm text-text-main font-arial">
                               {shortId}
                             </span>
                             <span className="text-text-main/40">•</span>
-                            <span className="font-bold text-sm text-text-main font-sans">
+                            <span className="font-bold text-sm text-text-main font-arial">
                               {order.recipient_name}
                             </span>
                           </div>
 
-                          <p className="text-xs font-semibold text-text-main/70 font-sans">
+                          <p className="text-xs font-semibold text-text-main/70 font-arial">
                             {order.quantity}x Maqluba
                           </p>
 
                           {getStatusBadge(order.status, isPickup, hasProof)}
                         </div>
 
-                        <div className="flex items-center justify-between md:justify-end gap-3 font-sans pt-2 md:pt-0 border-t md:border-t-0 border-gray-100">
-                          <div className="text-left md:text-right font-sans">
-                            <div className="text-sm font-extrabold text-text-main font-sans">
-                              Rp{order.total_price.toLocaleString("id-ID")}
+                        <div className="flex items-center justify-between md:justify-end gap-3 font-arial pt-2 md:pt-0 border-t md:border-t-0 border-gray-100">
+                          <div className="text-left md:text-right font-arial">
+                            <div className="text-sm font-extrabold text-text-main font-arial">
+                              Rp
+                              {(order.total_price ?? 0).toLocaleString("id-ID")}
                             </div>
-                            <span className="text-[11px] block font-sans">
+                            <span className="text-[11px] block font-arial">
                               {renderPaymentStatusText(order)}
                             </span>
                           </div>
@@ -912,12 +1015,12 @@ export default function AdminDashboardPage() {
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="text-xs font-bold text-primary hover:underline px-2 py-1 font-sans z-10"
+                            className="text-xs font-bold text-primary hover:underline px-2 py-1 font-arial z-10"
                           >
                             Hubungi
                           </a>
 
-                          <span className="text-gray-400 hover:text-text-main font-sans text-2xl font-bold pl-2 pr-1 transition">
+                          <span className="text-gray-400 hover:text-text-main font-arial text-2xl font-bold pl-2 pr-1 transition">
                             ›
                           </span>
                         </div>
@@ -934,15 +1037,15 @@ export default function AdminDashboardPage() {
       {/* POP-UP MODAL PERTANYAAN KONFIRMASI CUSTOM */}
       {modalConfig && (
         <div
-          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs transition-opacity animate-fadeIn"
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs transition-opacity animate-fadeIn font-arial"
           onClick={() => setModalConfig(null)}
         >
           <div
-            className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center font-sans"
+            className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center font-arial"
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-bold ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-bold font-arial ${
                 modalConfig.variant === "danger"
                   ? "bg-red-100 text-red-600"
                   : modalConfig.variant === "emerald"
@@ -953,19 +1056,19 @@ export default function AdminDashboardPage() {
               ❓
             </div>
 
-            <h3 className="text-base font-bold text-text-main">
+            <h3 className="text-base font-bold text-text-main font-arial">
               {modalConfig.title}
             </h3>
 
-            <p className="text-xs text-text-main/70 leading-relaxed">
+            <p className="text-xs text-text-main/70 leading-relaxed font-arial">
               {modalConfig.message}
             </p>
 
-            <div className="flex gap-2 pt-2">
+            <div className="flex gap-2 pt-2 font-arial">
               <button
                 type="button"
                 onClick={() => setModalConfig(null)}
-                className="flex-1 py-2.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-sans"
+                className="flex-1 py-2.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-arial"
               >
                 Batal
               </button>
@@ -977,7 +1080,7 @@ export default function AdminDashboardPage() {
                   setModalConfig(null);
                   action();
                 }}
-                className={`flex-1 py-2.5 text-white text-xs font-bold rounded-xl transition shadow-xs font-sans ${
+                className={`flex-1 py-2.5 text-white text-xs font-bold rounded-xl transition shadow-xs font-arial ${
                   modalConfig.variant === "danger"
                     ? "bg-red-600 hover:bg-red-700"
                     : modalConfig.variant === "emerald"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { createClient } from "@/lib/client";
 import ProfileModal from "./ProfileModal";
 import AuthModal from "./AuthModal";
@@ -11,6 +11,30 @@ interface OrderTeaserProps {
   isBatchOpen?: boolean;
   remainingPortions?: number;
   totalBatchPortions?: number;
+  initialBatchDate?: string;
+  initialPricePerPortion?: number;
+}
+
+function formatBatchDate(rawDate?: string): string {
+  if (!rawDate) return "Jadwal Belum Ditentukan";
+
+  const cleaned = String(rawDate).replace(/^"|"$/g, "").trim();
+  if (!cleaned) return "Jadwal Belum Ditentukan";
+
+  // Jika format YYYY-MM-DD dari input date Admin, parse secara lokal agar tidak tergeser UTC
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
+  if (isoMatch) {
+    const [, year, month, day] = isoMatch;
+    const localDate = new Date(Number(year), Number(month) - 1, Number(day));
+    return new Intl.DateTimeFormat("id-ID", {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(localDate);
+  }
+
+  return cleaned;
 }
 
 export default function OrderTeaser({
@@ -18,67 +42,88 @@ export default function OrderTeaser({
   isBatchOpen: initialBatchOpen = true,
   remainingPortions: initialRemaining = 30,
   totalBatchPortions: initialTotal = 30,
+  initialBatchDate = "",
+  initialPricePerPortion = 15000,
 }: OrderTeaserProps) {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
-  // State dinamis yang terhubung langsung dengan pengaturan admin & transaksi
   const [isBatchOpen, setIsBatchOpen] = useState(initialBatchOpen);
   const [totalBatchPortions, setTotalBatchPortions] = useState(initialTotal);
   const [remainingPortions, setRemainingPortions] = useState(initialRemaining);
+  const [rawBatchDate, setRawBatchDate] = useState(initialBatchDate);
+  const [pricePerPortion, setPricePerPortion] = useState(
+    initialPricePerPortion,
+  );
 
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
 
-  const batchDate = "Rabu, 16 Sep 2026";
-  const price = "Rp15.000";
-
-  // Sinkronisasi data awal dari SSR
   useEffect(() => {
     setIsBatchOpen(initialBatchOpen);
     setTotalBatchPortions(initialTotal);
     setRemainingPortions(initialRemaining);
-  }, [initialBatchOpen, initialTotal, initialRemaining]);
+    if (initialBatchDate) setRawBatchDate(initialBatchDate);
+    if (initialPricePerPortion) setPricePerPortion(initialPricePerPortion);
+  }, [
+    initialBatchOpen,
+    initialTotal,
+    initialRemaining,
+    initialBatchDate,
+    initialPricePerPortion,
+  ]);
 
-  // SUPABASE REALTIME: Dengarkan perubahan dari tabel settings (Admin) dan orders (Kustomer)
   useEffect(() => {
-    const fetchLatestData = async () => {
-      // 1. Ambil penyesuaian total porsi & status batch dari Admin
-      const { data: settingsData } = await supabase
-        .from("settings")
-        .select("key, value")
-        .in("key", ["batch_open", "total_batch_portions"]);
+    let isMounted = true;
 
-      let currentTotal = totalBatchPortions;
-      let currentBatchOpen = isBatchOpen;
+    const fetchLatestData = async () => {
+      const [{ data: settingsData }, { data: quotaData, error: quotaError }] =
+        await Promise.all([
+          supabase
+            .from("settings")
+            .select("key, value")
+            .in("key", [
+              "batch_open",
+              "total_batch_portions",
+              "batch_date",
+              "price_per_portion",
+            ]),
+          supabase.rpc("get_batch_quota"),
+        ]);
+
+      if (!isMounted) return;
 
       if (settingsData) {
         settingsData.forEach((s) => {
           if (s.key === "batch_open") {
-            currentBatchOpen = s.value === true || s.value === "true";
+            setIsBatchOpen(s.value === true || s.value === "true");
           }
           if (s.key === "total_batch_portions") {
             const val = Number(s.value);
-            if (!isNaN(val) && val > 0) currentTotal = val;
+            if (!isNaN(val) && val > 0) setTotalBatchPortions(val);
+          }
+          if (s.key === "batch_date" && s.value !== null) {
+            setRawBatchDate(String(s.value));
+          }
+          if (s.key === "price_per_portion") {
+            const val = Number(s.value);
+            if (!isNaN(val) && val > 0) setPricePerPortion(val);
           }
         });
-        setIsBatchOpen(currentBatchOpen);
-        setTotalBatchPortions(currentTotal);
       }
 
-      // 2. Hitung sisa kuota porsi berdasarkan total terbaru dari Admin
-      const { data: ordersData } = await supabase
-        .from("orders")
-        .select("quantity");
-
-      if (ordersData) {
-        const totalOrdered = ordersData.reduce(
-          (sum, order) => sum + (order.quantity || 0),
-          0,
-        );
-        setRemainingPortions(Math.max(0, currentTotal - totalOrdered));
+      if (!quotaError && Array.isArray(quotaData) && quotaData.length > 0) {
+        const { total_portions, remaining_portions } = quotaData[0];
+        if (typeof total_portions === "number" && total_portions > 0) {
+          setTotalBatchPortions(total_portions);
+        }
+        if (typeof remaining_portions === "number") {
+          setRemainingPortions(Math.max(0, remaining_portions));
+        }
       }
     };
+
+    fetchLatestData();
 
     const channel = supabase
       .channel("realtime-teaser-settings-and-orders")
@@ -95,15 +140,16 @@ export default function OrderTeaser({
       .subscribe();
 
     return () => {
+      isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [supabase, totalBatchPortions, isBatchOpen]);
+  }, [supabase]);
 
-  // ✅ PERBAIKAN LOGIKA: Hitung persentase porsi yang masih TERSISA (penuh 100% saat porsi utuh)
   const progressPercentage =
     totalBatchPortions > 0 ? (remainingPortions / totalBatchPortions) * 100 : 0;
 
   const isSoldOut = remainingPortions <= 0;
+  const formattedBatchDate = formatBatchDate(rawBatchDate);
 
   const handleProceedToOrder = async () => {
     if (!isBatchOpen || isSoldOut) return;
@@ -127,9 +173,9 @@ export default function OrderTeaser({
   };
 
   return (
-    <div className="flex flex-col h-full w-full justify-between font-sans">
-      <div>
-        <h3 className="text-3xl font-sans font-extrabold text-text-main mb-3 leading-tight">
+    <div className="flex flex-col h-full w-full justify-between font-arial">
+      <div className="font-arial">
+        <h3 className="text-3xl font-arial font-extrabold text-text-main mb-3 leading-tight">
           {!isBatchOpen
             ? "Batch Saat Ini Ditutup"
             : isSoldOut
@@ -138,7 +184,7 @@ export default function OrderTeaser({
         </h3>
 
         <div
-          className={`inline-block px-3 py-1.5 rounded-full text-xs font-sans font-bold mb-4 w-fit shadow-sm ${
+          className={`inline-block px-3 py-1.5 rounded-full text-xs font-arial font-bold mb-4 w-fit shadow-sm ${
             !isBatchOpen || isSoldOut
               ? "bg-red-100 text-red-700"
               : "bg-background text-primary"
@@ -148,10 +194,10 @@ export default function OrderTeaser({
             ? "Pemesanan Ditutup Sementara"
             : isSoldOut
               ? "Sold Out Batch Ini"
-              : `Pre-Order Batch ${batchDate}`}
+              : `Pre-Order Batch ${formattedBatchDate}`}
         </div>
 
-        <p className="text-text-main/80 text-sm mb-4 leading-relaxed font-sans font-medium">
+        <p className="text-text-main/80 text-sm mb-4 leading-relaxed font-arial font-medium">
           {!isBatchOpen
             ? "Dapur sedang tidak membuka sesi pre-order baru saat ini. Silakan nantikan batch berikutnya."
             : isSoldOut
@@ -161,15 +207,15 @@ export default function OrderTeaser({
 
         {isBatchOpen && (
           <>
-            <p className="text-xl font-sans font-extrabold text-text-main mb-6">
-              Hanya {price}!
+            <p className="text-xl font-arial font-extrabold text-text-main mb-6">
+              Hanya Rp{pricePerPortion.toLocaleString("id-ID")}!
             </p>
 
-            <div className="mb-6">
-              <div className="flex justify-between text-xs font-sans font-bold text-text-main mb-2">
+            <div className="mb-6 font-arial">
+              <div className="flex justify-between text-xs font-arial font-bold text-text-main mb-2">
                 <span>Porsi yang tersisa</span>
                 <span
-                  className={`font-bold ${
+                  className={`font-bold font-arial ${
                     isSoldOut ? "text-red-600 animate-pulse" : "text-text-main"
                   }`}
                 >
@@ -192,7 +238,7 @@ export default function OrderTeaser({
       <button
         onClick={handleProceedToOrder}
         disabled={!isBatchOpen || isSoldOut}
-        className={`w-full font-sans font-bold py-3.5 rounded-xl transition-all shadow-lg text-sm mt-auto ${
+        className={`w-full font-arial font-bold py-3.5 rounded-xl transition-all shadow-lg text-sm mt-auto ${
           !isBatchOpen || isSoldOut
             ? "bg-gray-200 text-gray-400 cursor-not-allowed shadow-none"
             : "bg-primary text-white hover:opacity-90"
