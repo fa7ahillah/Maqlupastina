@@ -77,7 +77,7 @@ export default function CheckoutPage() {
       const [
         { data: profileData },
         { data: settingsData },
-        { data: ordersData },
+        { data: quotaData, error: quotaError },
       ] = await Promise.all([
         supabase
           .from("users")
@@ -93,7 +93,7 @@ export default function CheckoutPage() {
             "total_batch_portions",
             "price_per_portion",
           ]),
-        supabase.from("orders").select("status, quantity, payment_method"),
+        supabase.rpc("get_batch_quota"),
       ]);
 
       if (!isMounted) return;
@@ -104,7 +104,6 @@ export default function CheckoutPage() {
         if (profileData.phone) setPhone(profileData.phone);
       }
 
-      let currentTotal = 30;
       if (settingsData) {
         settingsData.forEach((setting) => {
           if (setting.key === "batch_open") {
@@ -118,7 +117,6 @@ export default function CheckoutPage() {
           if (setting.key === "total_batch_portions") {
             const val = Number(setting.value);
             if (!isNaN(val) && val > 0) {
-              currentTotal = val;
               setTotalPortions(val);
             }
           }
@@ -131,21 +129,16 @@ export default function CheckoutPage() {
         });
       }
 
-      if (ordersData) {
-        const activeOrders = ordersData.filter((o) => {
-          const status = (o.status || "").toLowerCase();
-          const method = (o.payment_method || "").toLowerCase();
-          if (status === "dibatalkan") return false;
-          if (method === "qris" && status === "pending") return false;
-          return true;
-        });
-
-        const totalOrdered = activeOrders.reduce(
-          (sum, order) => sum + (order.quantity || 0),
-          0,
-        );
-        const sisa = Math.max(0, currentTotal - totalOrdered);
-        setRemainingPortions(sisa);
+      if (!quotaError && Array.isArray(quotaData) && quotaData.length > 0) {
+        const { total_portions, remaining_portions } = quotaData[0];
+        if (typeof total_portions === "number") {
+          setTotalPortions(total_portions);
+        }
+        if (typeof remaining_portions === "number") {
+          setRemainingPortions(Math.max(0, remaining_portions));
+        }
+      } else if (quotaError) {
+        console.error("Gagal mengambil kuota batch:", quotaError.message);
       }
 
       setLoading(false);
