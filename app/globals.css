@@ -10,13 +10,14 @@
 
   /* Daftarkan Font */
   --font-abhaya: "Abhaya Libre", serif;
-  --font-sans: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  --font-arial: Arial, Helvetica, sans-serif;
+  --font-sans: var(--font-arial);
 }
 
 body {
   background-color: var(--color-background);
   color: var(--color-text-main);
-  font-family: var(--font-sans);
+  font-family: var(--font-arial);
 }
 
 @keyframes fadeIn {
@@ -58,4 +59,23 @@ body {
 
 .animate-scaleUp {
   animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-fade-up-delay {
+  animation: fadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
 }

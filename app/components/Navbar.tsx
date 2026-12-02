@@ -23,6 +23,7 @@ export default function Navbar({
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -60,9 +61,23 @@ export default function Navbar({
   }, []);
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
     setIsProfileMenuOpen(false);
-    router.refresh();
+
+    try {
+      // Jalankan penghapusan sesi di client & server secara paralel
+      await Promise.all([
+        supabase.auth.signOut(),
+        fetch("/auth/signout", { method: "POST" }),
+      ]);
+    } catch (error) {
+      console.error("Gagal membersihkan sesi logout:", error);
+    } finally {
+      // Hapus cache router Next.js dan ganti halaman ke "/" (memicu app/loading.tsx)
+      router.refresh();
+      window.location.replace("/");
+    }
   };
 
   const avatarUrl = user?.user_metadata?.avatar_url;
@@ -70,6 +85,18 @@ export default function Navbar({
 
   return (
     <>
+      {/* OVERLAY TRANSISI LOGOUT */}
+      {isLoggingOut && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/85 backdrop-blur-md transition-opacity duration-300 font-sans">
+          <div className="flex items-center gap-3.5 rounded-2xl bg-white px-6 py-4 shadow-2xl border border-gray-200 animate-fade-up">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <span className="text-sm font-bold text-text-main">
+              Keluar dari akun...
+            </span>
+          </div>
+        </div>
+      )}
+
       <header
         className={`fixed top-0 left-0 w-full flex justify-between items-center z-50 px-6 py-4 lg:px-40 lg:py-[10px] transition-all duration-300 font-sans ${
           showBackground
@@ -120,7 +147,8 @@ export default function Navbar({
             <div className="relative font-sans" ref={dropdownRef}>
               <button
                 onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-                className={`w-11 h-11 rounded-full overflow-hidden border-2 transition-all duration-200 hover:scale-105 hover:-translate-y-0.5 hover:shadow-md active:scale-95 shadow-md focus:outline-none font-sans ${
+                disabled={isLoggingOut}
+                className={`w-11 h-11 rounded-full overflow-hidden border-2 transition-all duration-200 hover:scale-105 hover:-translate-y-0.5 hover:shadow-md active:scale-95 shadow-md focus:outline-none disabled:opacity-60 font-sans ${
                   isAdminUser
                     ? "border-amber-400 ring-2 ring-amber-100"
                     : "border-white"
@@ -211,9 +239,17 @@ export default function Navbar({
                 {/* Tombol Keluar */}
                 <button
                   onClick={handleLogout}
-                  className="w-full py-3 border border-red-500 text-red-600 font-bold text-base rounded-2xl hover:bg-red-50 transition font-sans"
+                  disabled={isLoggingOut}
+                  className="w-full py-3 border border-red-500 text-red-600 font-bold text-base rounded-2xl hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed transition font-sans flex items-center justify-center gap-2"
                 >
-                  Keluar
+                  {isLoggingOut ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-red-600 border-t-transparent" />
+                      <span>Keluar...</span>
+                    </>
+                  ) : (
+                    "Keluar"
+                  )}
                 </button>
               </div>
             </div>

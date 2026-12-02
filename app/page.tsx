@@ -6,7 +6,7 @@ import { createClient } from "@/lib/server";
 export default async function Home() {
   const supabase = await createClient();
 
-  // 1. Ambil data sesi user, settings, dan orders secara paralel (Promise.all) untuk mempercepat SSR
+  // 1. Ambil data sesi user, settings, dan orders aktif secara paralel
   const [
     {
       data: { user },
@@ -19,7 +19,10 @@ export default async function Home() {
       .from("settings")
       .select("key, value")
       .in("key", ["batch_open", "total_batch_portions"]),
-    supabase.from("orders").select("quantity"),
+    supabase
+      .from("orders")
+      .select("quantity, status")
+      .neq("status", "Dibatalkan"),
   ]);
 
   // 2. Ambil data profil pengguna jika user sedang login
@@ -62,12 +65,12 @@ export default async function Home() {
 
       {/* Hero Section & Floating Card */}
       <section
-        className="relative w-full h-[450px] lg:h-[420px] bg-cover bg-center"
+        className="relative w-full h-[450px] lg:h-[420px] bg-cover bg-center transition-opacity duration-500"
         style={{ backgroundImage: "url('/hero-bg.jpg')" }}
       >
         {/* FLOATING CARD CONTAINER */}
-        <div className="absolute top-28 left-6 md:left-12 lg:left-40 z-10">
-          <div className="bg-white p-6 lg:p-8 rounded-3xl shadow-2xl w-[calc(100vw-3rem)] md:w-[420px] min-h-[300px]">
+        <div className="absolute top-28 left-6 md:left-12 lg:left-40 z-10 animate-fade-up">
+          <div className="bg-white p-6 lg:p-8 rounded-3xl shadow-2xl w-[calc(100vw-3rem)] md:w-[420px] min-h-[300px] transition-all duration-300">
             <OrderTeaser
               user={user}
               isBatchOpen={isBatchOpen}
@@ -79,7 +82,7 @@ export default async function Home() {
       </section>
 
       {/* Section Edukasi */}
-      <section className="px-6 md:px-12 lg:px-40 pt-36 pb-12 bg-background">
+      <section className="px-6 md:px-12 lg:px-40 pt-36 pb-12 bg-background animate-fade-up-delay">
         <div className="w-full border-t border-text-main/15 mb-10"></div>
 
         <h2 className="text-3xl font-bold mb-4 text-text-main font-sans">
