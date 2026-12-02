@@ -184,12 +184,10 @@ export default function AdminOrderDetailPage() {
     order.created_at,
   );
 
-  // Memeriksa apakah pesanan membutuhkan verifikasi pembayaran admin
   const isNeedsVerification =
     (order.status === "pending" || order.status === "awaiting_verification") &&
     editableStatus !== "dibatalkan";
 
-  // Formatter Teks Status Pembayaran yang Akurat
   const renderPaymentStatusText = () => {
     if (editableStatus === "dibatalkan") return "Dibatalkan";
 
@@ -304,7 +302,7 @@ export default function AdminOrderDetailPage() {
         setEditableStatus("dibatalkan");
         setOrder({ ...order, status: "dibatalkan" });
         showToast(
-          `Pesanan berhasil dibatalkan. Kuota ${editableQuantity} porsi otomatis dikembalikan ke stok batch!`,
+          `Pesanan dibatalkan. Kuota ${editableQuantity} porsi dikembalikan ke stok batch.`,
           "success",
         );
       }
@@ -363,39 +361,41 @@ export default function AdminOrderDetailPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background font-arial pb-24 pt-24 animate-fadeIn relative">
+    <div className="min-h-screen bg-background font-arial pb-20 sm:pb-24 pt-20 sm:pt-24 animate-fadeIn relative">
       <Navbar user={currentUser} profile={userProfile} alwaysSolid={true} />
 
       {/* POP-UP TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-fadeIn font-arial">
+        <div className="fixed top-18 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-md animate-fadeIn font-arial">
           <div
-            className={`px-5 py-3 rounded-2xl shadow-xl text-xs font-bold text-white flex items-center gap-2 font-arial ${
+            className={`px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold text-white flex items-center gap-2 font-arial ${
               toast.type === "success" ? "bg-emerald-600" : "bg-red-600"
             }`}
           >
-            <span>{toast.type === "success" ? "✓" : "⚠️"}</span>
-            <span>{toast.message}</span>
+            <span className="shrink-0">
+              {toast.type === "success" ? "✓" : "⚠️"}
+            </span>
+            <span className="leading-snug">{toast.message}</span>
           </div>
         </div>
       )}
 
-      <main className="max-w-md mx-auto px-4 pt-6 font-arial space-y-5">
+      <main className="max-w-md mx-auto px-4 pt-3 sm:pt-6 font-arial space-y-4 sm:space-y-5">
         {/* Baris Navigasi Atas Kartu */}
         <div className="flex items-center justify-between font-arial">
           <button
             type="button"
             onClick={() => router.push("/admin")}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-gray-200 text-sm font-bold text-text-main hover:bg-gray-50 hover:border-gray-300 transition shadow-xs font-arial"
+            className="min-h-[40px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs sm:text-sm font-semibold text-text-main hover:bg-gray-50 hover:border-gray-300 active:scale-95 transition shadow-xs font-arial"
           >
             <svg
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.5"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className="w-4 h-4"
+              className="w-4 h-4 shrink-0"
             >
               <path d="M19 12H5" />
               <path d="m12 19-7-7 7-7" />
@@ -403,18 +403,18 @@ export default function AdminOrderDetailPage() {
             <span>Dasbor</span>
           </button>
 
-          <span className="text-xs font-bold text-text-main/50 font-arial">
+          <span className="text-xs font-semibold text-text-main/55 font-arial">
             {shortId}
           </span>
         </div>
 
         {/* Kartu Struk Utama */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-100 space-y-6 font-arial">
+        <div className="bg-white rounded-3xl p-5 sm:p-7 shadow-xl border border-gray-100 space-y-5 sm:space-y-6 font-arial">
           <div className="text-center font-arial">
-            <span className="font-abhaya text-3xl font-bold tracking-wider text-text-main block">
+            <span className="font-abhaya text-3xl font-bold tracking-wider text-text-main block leading-none">
               M
             </span>
-            <h1 className="text-lg font-black tracking-wider text-primary uppercase mt-0.5 font-arial">
+            <h1 className="text-base sm:text-lg font-bold tracking-wider text-primary uppercase mt-1 font-arial">
               MAQLUPASTINA
             </h1>
           </div>
@@ -424,23 +424,23 @@ export default function AdminOrderDetailPage() {
           {/* KOTAK VERIFIKASI PEMBAYARAN */}
           {editableStatus !== "dibatalkan" && (
             <div
-              className={`border rounded-2xl p-4 space-y-3 font-arial ${
+              className={`border rounded-2xl p-3.5 sm:p-4 space-y-3 font-arial ${
                 isNeedsVerification
                   ? "bg-amber-50 border-amber-200"
                   : "bg-emerald-50 border-emerald-200"
               }`}
             >
-              <div className="flex justify-between items-center font-arial">
+              <div className="flex justify-between items-center gap-2 font-arial">
                 <span
-                  className={`text-xs font-extrabold uppercase tracking-wider font-arial ${
+                  className={`text-xs font-semibold uppercase tracking-wider font-arial leading-snug ${
                     isNeedsVerification ? "text-amber-900" : "text-emerald-900"
                   }`}
                 >
                   {isNeedsVerification
-                    ? "⚠️ Memerlukan Verifikasi Pembayaran"
+                    ? "⚠️ Perlu Verifikasi Bayar"
                     : "✓ Pembayaran Terverifikasi"}
                 </span>
-                <span className="text-[10px] bg-white border border-gray-200 font-extrabold px-2 py-0.5 rounded-full uppercase text-text-main font-arial">
+                <span className="text-[10px] bg-white border border-gray-200 font-semibold px-2.5 py-0.5 rounded-full uppercase text-text-main shrink-0 font-arial">
                   {order.payment_method === "qris" ? "QRIS" : "TUNAI"}
                 </span>
               </div>
@@ -449,7 +449,7 @@ export default function AdminOrderDetailPage() {
                 <button
                   type="button"
                   onClick={() => setPreviewProofUrl(order.payment_proof_url)}
-                  className="w-full py-2 bg-white border border-gray-200 text-text-main text-xs font-bold rounded-xl hover:bg-gray-50 transition flex items-center justify-center gap-1.5 shadow-xs font-arial"
+                  className="w-full min-h-[40px] py-2 px-3 bg-white border border-gray-200 text-text-main text-xs font-semibold rounded-xl hover:bg-gray-50 active:scale-[0.99] transition flex items-center justify-center gap-1.5 shadow-xs font-arial"
                 >
                   🔍 Lihat Bukti Transfer Kustomer
                 </button>
@@ -460,7 +460,7 @@ export default function AdminOrderDetailPage() {
                   type="button"
                   onClick={openVerifyPaymentModal}
                   disabled={saving}
-                  className="w-full py-3 bg-emerald-600 text-white text-xs font-extrabold rounded-xl hover:bg-emerald-700 transition shadow-xs disabled:opacity-50 flex items-center justify-center gap-2 font-arial"
+                  className="w-full min-h-[44px] py-2.5 px-4 bg-emerald-600 text-white text-xs font-semibold rounded-xl hover:bg-emerald-700 active:scale-[0.99] transition shadow-xs disabled:opacity-50 flex items-center justify-center gap-2 font-arial"
                 >
                   <span>✓</span>
                   <span>
@@ -472,27 +472,27 @@ export default function AdminOrderDetailPage() {
           )}
 
           {/* SECTION STATUS PESANAN */}
-          <div className="space-y-4 font-arial">
+          <div className="space-y-3.5 sm:space-y-4 font-arial">
             <h2 className="text-sm font-bold text-text-main font-arial">
               Status Pesanan
             </h2>
 
             {editableStatus === "dibatalkan" && (
-              <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-bold p-3 rounded-xl text-center font-arial">
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold p-3 rounded-xl text-center font-arial">
                 🚫 Pesanan ini telah DIBATALKAN
               </div>
             )}
 
-            <div className="space-y-1 text-xs text-text-main/70 font-arial">
-              <div className="flex justify-between font-arial">
+            <div className="space-y-1.5 text-xs text-text-main/70 font-arial">
+              <div className="flex justify-between gap-2 font-arial">
                 <span>ID Pesanan:</span>
-                <span className="font-bold text-text-main font-arial">
+                <span className="font-semibold text-text-main font-arial">
                   {shortId}
                 </span>
               </div>
-              <div className="flex justify-between font-arial">
+              <div className="flex justify-between gap-2 font-arial">
                 <span>Status Bayar:</span>
-                <span className="font-bold text-text-main font-arial">
+                <span className="font-semibold text-text-main text-right font-arial">
                   {renderPaymentStatusText()}
                 </span>
               </div>
@@ -500,16 +500,16 @@ export default function AdminOrderDetailPage() {
 
             {/* Stepper Status */}
             {editableStatus !== "dibatalkan" && (
-              <div className="pt-2 font-arial">
-                <div className="relative flex items-center justify-between px-2">
-                  <div className="absolute left-6 right-6 h-[2px] bg-gray-200 -z-0" />
+              <div className="pt-1 font-arial">
+                <div className="relative flex items-center justify-between px-1">
+                  <div className="absolute left-7 right-7 top-4 h-[2px] bg-gray-200 -z-0" />
                   <div
-                    className={`absolute left-6 h-[2px] bg-primary transition-all duration-300 -z-0 ${
+                    className={`absolute left-7 top-4 h-[2px] bg-primary transition-all duration-300 -z-0 ${
                       editableStatus === "selesai"
-                        ? "right-6"
+                        ? "right-7"
                         : editableStatus === "siap_diambil" ||
                             editableStatus === "diantar"
-                          ? "w-1/2"
+                          ? "w-[calc(50%-1.75rem)]"
                           : "w-0"
                     }`}
                   />
@@ -517,10 +517,10 @@ export default function AdminOrderDetailPage() {
                   <button
                     type="button"
                     onClick={() => setEditableStatus("diproses")}
-                    className="flex flex-col items-center gap-1.5 z-10 focus:outline-none font-arial"
+                    className="min-h-[48px] px-1 flex flex-col items-center justify-center gap-1.5 z-10 focus:outline-none font-arial"
                   >
                     <div
-                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                      className={`w-4 h-4 rounded-full ring-2 ring-white transition-colors ${
                         editableStatus === "diproses" ||
                         editableStatus === "siap_diambil" ||
                         editableStatus === "diantar" ||
@@ -530,10 +530,10 @@ export default function AdminOrderDetailPage() {
                       }`}
                     />
                     <span
-                      className={`text-[11px] font-semibold font-arial ${
+                      className={`text-[11px] font-arial ${
                         editableStatus === "diproses"
-                          ? "text-primary font-bold"
-                          : "text-text-main/40"
+                          ? "text-primary font-semibold"
+                          : "text-text-main/45 font-medium"
                       }`}
                     >
                       Diproses
@@ -545,10 +545,10 @@ export default function AdminOrderDetailPage() {
                     onClick={() =>
                       setEditableStatus(isPickup ? "siap_diambil" : "diantar")
                     }
-                    className="flex flex-col items-center gap-1.5 z-10 focus:outline-none font-arial"
+                    className="min-h-[48px] px-1 flex flex-col items-center justify-center gap-1.5 z-10 focus:outline-none font-arial"
                   >
                     <div
-                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                      className={`w-4 h-4 rounded-full ring-2 ring-white transition-colors ${
                         editableStatus === "siap_diambil" ||
                         editableStatus === "diantar" ||
                         editableStatus === "selesai"
@@ -557,11 +557,11 @@ export default function AdminOrderDetailPage() {
                       }`}
                     />
                     <span
-                      className={`text-[11px] font-semibold font-arial ${
+                      className={`text-[11px] text-center leading-tight font-arial ${
                         editableStatus === "siap_diambil" ||
                         editableStatus === "diantar"
-                          ? "text-primary font-bold"
-                          : "text-text-main/40"
+                          ? "text-primary font-semibold"
+                          : "text-text-main/45 font-medium"
                       }`}
                     >
                       {isPickup ? "Siap diambil" : "Sedang Diantar"}
@@ -571,20 +571,20 @@ export default function AdminOrderDetailPage() {
                   <button
                     type="button"
                     onClick={() => setEditableStatus("selesai")}
-                    className="flex flex-col items-center gap-1.5 z-10 focus:outline-none font-arial"
+                    className="min-h-[48px] px-1 flex flex-col items-center justify-center gap-1.5 z-10 focus:outline-none font-arial"
                   >
                     <div
-                      className={`w-3.5 h-3.5 rounded-full ring-2 ring-white ${
+                      className={`w-4 h-4 rounded-full ring-2 ring-white transition-colors ${
                         editableStatus === "selesai"
                           ? "bg-primary"
                           : "bg-gray-300"
                       }`}
                     />
                     <span
-                      className={`text-[11px] font-semibold font-arial ${
+                      className={`text-[11px] font-arial ${
                         editableStatus === "selesai"
-                          ? "text-primary font-bold"
-                          : "text-text-main/40"
+                          ? "text-primary font-semibold"
+                          : "text-text-main/45 font-medium"
                       }`}
                     >
                       Selesai
@@ -603,37 +603,37 @@ export default function AdminOrderDetailPage() {
               {isPickup ? "Pengambilan (Pick Up)" : "Pengantaran (Delivery)"}
             </h2>
 
-            <div className="space-y-2 text-xs text-text-main/70 font-arial">
-              <div className="flex justify-between font-arial">
-                <span>Pemesan:</span>
-                <span className="font-semibold text-text-main font-arial">
+            <div className="space-y-2.5 text-xs text-text-main/70 font-arial">
+              <div className="flex justify-between items-start gap-3 font-arial">
+                <span className="shrink-0">Pemesan:</span>
+                <span className="font-semibold text-text-main text-right break-words min-w-0 font-arial">
                   {order.recipient_name || "Tanpa Nama"}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center font-arial">
-                <span>No. Whatsapp:</span>
+              <div className="flex justify-between items-center gap-3 font-arial">
+                <span className="shrink-0">No. Whatsapp:</span>
                 <a
                   href={`https://wa.me/${(order.phone || "").replace(/[^0-9]/g, "")}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary font-semibold hover:underline flex items-center gap-1 font-arial"
+                  className="text-primary font-semibold hover:underline inline-flex items-center gap-1 py-0.5 font-arial"
                 >
                   🟢 {order.phone || "-"}
                 </a>
               </div>
 
-              <div className="flex justify-between items-start gap-4 font-arial">
+              <div className="flex justify-between items-start gap-3 font-arial">
                 <span className="shrink-0">
                   {isPickup ? "Outlet:" : "Alamat:"}
                 </span>
-                <div className="text-right font-arial">
+                <div className="text-right min-w-0 font-arial">
                   {isPickup ? (
                     <a
                       href="https://maps.app.goo.gl/hR6gerMrpKmjL6La6"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-primary font-bold underline inline-flex items-center justify-end gap-1 hover:opacity-80 transition font-arial"
+                      className="text-primary font-semibold underline inline-flex items-center justify-end gap-1 hover:opacity-80 transition leading-snug font-arial"
                     >
                       <span>📍 Gedung Arsitektur / Teknik Informatika ↗</span>
                     </a>
@@ -642,12 +642,12 @@ export default function AdminOrderDetailPage() {
                       href={order.google_maps_link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-primary font-bold underline block font-arial"
+                      className="text-primary font-semibold underline inline-block leading-snug font-arial"
                     >
                       📍 Buka Titik Maps Kustomer ↗
                     </a>
                   ) : (
-                    <span className="font-semibold text-text-main font-arial">
+                    <span className="font-semibold text-text-main break-words font-arial">
                       {order.detail_address || "Alamat manual"}
                     </span>
                   )}
@@ -655,17 +655,17 @@ export default function AdminOrderDetailPage() {
               </div>
 
               {!isPickup && order.detail_address && (
-                <div className="flex justify-between items-start gap-4 font-arial">
+                <div className="flex justify-between items-start gap-3 font-arial">
                   <span className="shrink-0">Patokan:</span>
-                  <span className="font-semibold text-text-main text-right font-arial">
+                  <span className="font-semibold text-text-main text-right break-words min-w-0 leading-snug font-arial">
                     {order.detail_address}
                   </span>
                 </div>
               )}
 
-              <div className="flex justify-between font-arial">
-                <span>Jadwal / Waktu:</span>
-                <span className="font-semibold text-text-main text-right font-arial">
+              <div className="flex justify-between items-start gap-3 font-arial">
+                <span className="shrink-0">Jadwal / Waktu:</span>
+                <span className="font-semibold text-text-main text-right leading-snug font-arial">
                   {formattedScheduleDate}
                   <br />
                   (13.00 WITA)
@@ -683,14 +683,15 @@ export default function AdminOrderDetailPage() {
             </h2>
 
             <div className="flex items-center justify-between pt-1 font-arial">
-              <div className="flex items-center gap-3 font-arial">
+              <div className="flex items-center gap-2.5 sm:gap-3 font-arial">
                 <button
                   type="button"
                   onClick={() =>
                     setEditableQuantity(Math.max(1, editableQuantity - 1))
                   }
                   disabled={editableStatus === "dibatalkan"}
-                  className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center font-bold text-sm hover:bg-primary/90 transition shadow-xs disabled:opacity-40 font-arial"
+                  aria-label="Kurangi porsi"
+                  className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center font-semibold text-base hover:bg-primary/90 active:scale-95 transition shadow-xs disabled:opacity-40 font-arial"
                 >
                   -
                 </button>
@@ -701,13 +702,14 @@ export default function AdminOrderDetailPage() {
                   type="button"
                   onClick={() => setEditableQuantity(editableQuantity + 1)}
                   disabled={editableStatus === "dibatalkan"}
-                  className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center font-bold text-sm hover:bg-primary/90 transition shadow-xs disabled:opacity-40 font-arial"
+                  aria-label="Tambah porsi"
+                  className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center font-semibold text-base hover:bg-primary/90 active:scale-95 transition shadow-xs disabled:opacity-40 font-arial"
                 >
                   +
                 </button>
               </div>
 
-              <span className="text-xs font-semibold text-text-main font-arial">
+              <span className="text-xs sm:text-sm font-semibold text-text-main font-arial">
                 Rp{newFoodSubtotal.toLocaleString("id-ID")}
               </span>
             </div>
@@ -737,7 +739,7 @@ export default function AdminOrderDetailPage() {
                 </div>
               )}
 
-              <div className="flex justify-between text-sm font-bold text-text-main pt-2 border-t border-gray-100 font-arial">
+              <div className="flex justify-between text-sm font-bold text-text-main pt-2.5 border-t border-gray-100 font-arial">
                 <span>Total Pembayaran</span>
                 <span>Rp{finalTotal.toLocaleString("id-ID")}</span>
               </div>
@@ -745,14 +747,14 @@ export default function AdminOrderDetailPage() {
           </div>
 
           {/* Tombol Simpan, Selesai, & Batalkan */}
-          <div className="space-y-3 pt-2 font-arial">
+          <div className="space-y-2.5 pt-1 font-arial">
             {editableStatus !== "dibatalkan" &&
               editableStatus !== "selesai" && (
                 <button
                   type="button"
                   onClick={openSaveChangesModal}
                   disabled={saving}
-                  className="w-full py-3 bg-white border border-primary text-primary text-xs font-bold rounded-xl hover:bg-primary/5 transition shadow-xs disabled:opacity-50 font-arial"
+                  className="w-full min-h-[44px] py-2.5 px-4 bg-white border border-primary text-primary text-xs font-semibold rounded-xl hover:bg-primary/5 active:scale-[0.99] transition shadow-xs disabled:opacity-50 font-arial"
                 >
                   {saving ? "Menyimpan..." : "Simpan Perubahan"}
                 </button>
@@ -764,7 +766,7 @@ export default function AdminOrderDetailPage() {
                   type="button"
                   onClick={openCompleteModal}
                   disabled={saving}
-                  className="w-full py-3 bg-primary text-white text-xs font-bold rounded-xl hover:bg-primary/90 transition shadow-xs disabled:opacity-50 font-arial"
+                  className="w-full min-h-[44px] py-2.5 px-4 bg-primary text-white text-xs font-semibold rounded-xl hover:bg-primary/90 active:scale-[0.99] transition shadow-xs disabled:opacity-50 font-arial"
                 >
                   Pesanan Selesai
                 </button>
@@ -775,7 +777,7 @@ export default function AdminOrderDetailPage() {
                 type="button"
                 onClick={openCancelModal}
                 disabled={saving}
-                className="w-full py-3 bg-red-50 border border-red-200 text-red-600 text-xs font-bold rounded-xl hover:bg-red-100 transition shadow-xs disabled:opacity-50 font-arial"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-red-50 border border-red-200 text-red-600 text-xs font-semibold rounded-xl hover:bg-red-100 active:scale-[0.99] transition shadow-xs disabled:opacity-50 font-arial"
               >
                 Batalkan Pesanan
               </button>
@@ -791,11 +793,11 @@ export default function AdminOrderDetailPage() {
           onClick={() => setModalConfig(null)}
         >
           <div
-            className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-center font-arial"
+            className="bg-white rounded-3xl pt-6 px-6 pb-5 max-w-sm w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl text-center font-arial"
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-bold font-arial ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-semibold font-arial ${
                 modalConfig.variant === "danger"
                   ? "bg-red-100 text-red-600"
                   : modalConfig.variant === "emerald"
@@ -818,7 +820,7 @@ export default function AdminOrderDetailPage() {
               <button
                 type="button"
                 onClick={() => setModalConfig(null)}
-                className="flex-1 py-2.5 bg-gray-100 text-text-main text-xs font-bold rounded-xl hover:bg-gray-200 transition font-arial"
+                className="flex-1 min-h-[42px] py-2.5 bg-gray-100 text-text-main text-xs font-semibold rounded-xl hover:bg-gray-200 transition font-arial"
               >
                 Batal
               </button>
@@ -830,7 +832,7 @@ export default function AdminOrderDetailPage() {
                   setModalConfig(null);
                   action();
                 }}
-                className={`flex-1 py-2.5 text-white text-xs font-bold rounded-xl transition shadow-xs font-arial ${
+                className={`flex-1 min-h-[42px] py-2.5 text-white text-xs font-semibold rounded-xl transition shadow-xs font-arial ${
                   modalConfig.variant === "danger"
                     ? "bg-red-600 hover:bg-red-700"
                     : modalConfig.variant === "emerald"
@@ -852,27 +854,28 @@ export default function AdminOrderDetailPage() {
           onClick={() => setPreviewProofUrl(null)}
         >
           <div
-            className="relative max-w-lg w-full bg-white rounded-3xl p-5 space-y-4 shadow-2xl font-arial"
+            className="relative max-w-lg w-full max-h-[90dvh] overflow-y-auto bg-white rounded-3xl p-4 sm:p-5 space-y-3.5 sm:space-y-4 shadow-2xl font-arial"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-between items-center font-arial">
-              <h3 className="text-xs font-bold text-text-main uppercase tracking-wider font-arial">
+              <h3 className="text-xs font-semibold text-text-main uppercase tracking-wider font-arial">
                 Bukti Pembayaran Kustomer
               </h3>
               <button
                 type="button"
                 onClick={() => setPreviewProofUrl(null)}
-                className="w-8 h-8 rounded-full bg-gray-100 text-text-main font-bold flex items-center justify-center hover:bg-gray-200 transition text-xs font-arial"
+                aria-label="Tutup Pratinjau"
+                className="w-8 h-8 rounded-full bg-gray-100 text-text-main font-semibold flex items-center justify-center hover:bg-gray-200 transition text-xs font-arial"
               >
                 ✕
               </button>
             </div>
 
-            <div className="w-full max-h-[65vh] min-h-[240px] rounded-2xl overflow-hidden bg-gray-50 border border-gray-200 flex items-center justify-center">
+            <div className="w-full max-h-[55dvh] min-h-[200px] rounded-2xl overflow-hidden bg-gray-50 border border-gray-200 flex items-center justify-center">
               <img
                 src={previewProofUrl}
                 alt="Bukti Transfer QRIS"
-                className="max-w-full max-h-[65vh] object-contain rounded-xl"
+                className="max-w-full max-h-[55dvh] object-contain rounded-xl"
               />
             </div>
 
@@ -881,14 +884,14 @@ export default function AdminOrderDetailPage() {
                 href={previewProofUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex-1 text-center py-2.5 bg-gray-50 border border-gray-200 text-text-main text-xs font-bold rounded-xl hover:bg-gray-100 transition font-arial"
+                className="flex-1 min-h-[42px] inline-flex items-center justify-center py-2.5 bg-gray-50 border border-gray-200 text-text-main text-xs font-semibold rounded-xl hover:bg-gray-100 transition font-arial"
               >
                 Buka Tab Baru ↗
               </a>
               <button
                 type="button"
                 onClick={() => setPreviewProofUrl(null)}
-                className="flex-1 py-2.5 bg-primary text-white text-xs font-bold rounded-xl hover:opacity-90 transition font-arial"
+                className="flex-1 min-h-[42px] py-2.5 bg-primary text-white text-xs font-semibold rounded-xl hover:opacity-90 transition font-arial"
               >
                 Tutup
               </button>

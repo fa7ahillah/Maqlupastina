@@ -79,38 +79,41 @@ export default async function Home() {
   }
 
   return (
-    <main className="min-h-screen relative bg-background font-arial">
+    <main className="min-h-screen relative bg-background font-arial overflow-x-hidden flex flex-col">
       {/* Navbar Component */}
       <Navbar user={user} profile={profile} />
 
-      {/* Hero Section & Floating Card */}
+      {/* Hero Banner */}
       <section
-        className="relative w-full h-[450px] lg:h-[420px] bg-cover bg-center transition-opacity duration-500"
+        className="relative w-full h-[280px] sm:h-[360px] lg:h-[420px] bg-cover bg-center transition-opacity duration-500"
         style={{ backgroundImage: "url('/hero-bg.jpg')" }}
       >
-        {/* FLOATING CARD CONTAINER */}
-        <div className="absolute top-28 left-6 md:left-12 lg:left-40 z-10 animate-fade-up">
-          <div className="bg-white p-6 lg:p-8 rounded-3xl shadow-2xl w-[calc(100vw-3rem)] md:w-[420px] min-h-[300px] transition-all duration-300 font-arial">
-            <OrderTeaser
-              user={user}
-              isBatchOpen={isBatchOpen}
-              remainingPortions={remainingPortions}
-              totalBatchPortions={totalBatchPortions}
-              initialBatchDate={batchDate}
-              initialPricePerPortion={pricePerPortion}
-            />
-          </div>
+        {/* Overlay halus agar teks Navbar tetap terbaca jelas di ponsel */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/10 to-transparent pointer-events-none" />
+      </section>
+
+      {/* Card Container (Mengalir alami tanpa risiko menimpa section bawah) */}
+      <section className="relative z-10 px-4 sm:px-6 md:px-12 lg:px-40 -mt-36 sm:-mt-52 lg:-mt-64 animate-fade-up">
+        <div className="bg-white p-5 sm:p-6 lg:p-8 rounded-2xl sm:rounded-3xl shadow-2xl border border-gray-100 w-full max-w-[420px] mx-auto md:mx-0 min-h-[280px] transition-all duration-300 font-arial">
+          <OrderTeaser
+            user={user}
+            isBatchOpen={isBatchOpen}
+            remainingPortions={remainingPortions}
+            totalBatchPortions={totalBatchPortions}
+            initialBatchDate={batchDate}
+            initialPricePerPortion={pricePerPortion}
+          />
         </div>
       </section>
 
       {/* Section Edukasi */}
-      <section className="px-6 md:px-12 lg:px-40 pt-36 pb-12 bg-background animate-fade-up-delay font-arial">
-        <div className="w-full border-t border-text-main/15 mb-10"></div>
+      <section className="flex-1 px-4 sm:px-6 md:px-12 lg:px-40 pt-10 sm:pt-14 pb-12 sm:pb-16 bg-background animate-fade-up-delay font-arial">
+        <div className="w-full border-t border-text-main/15 mb-8 sm:mb-10" />
 
-        <h2 className="text-3xl font-bold mb-4 text-text-main font-arial">
+        <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold mb-3 sm:mb-4 text-text-main font-arial leading-snug">
           Apa itu Makanan Maqlupastina?
         </h2>
-        <p className="text-text-main/80 leading-relaxed max-w-2xl font-arial">
+        <p className="text-sm sm:text-base text-text-main/80 leading-relaxed max-w-2xl font-arial">
           Nikmati Maqluba autentik yang kini hadir dalam kemasan porsi personal,
           pas untuk melengkapi rutinitas harian Anda. Hidangan ini memadukan
           lapisan nasi aromatik, sayuran gurih, dan daging empuk kaya

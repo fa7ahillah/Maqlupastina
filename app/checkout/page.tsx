@@ -21,6 +21,7 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // State Formulir
   const [orderMethod, setOrderMethod] = useState<"pickup" | "delivery">(
@@ -46,7 +47,9 @@ export default function CheckoutPage() {
   const totalPayment = quantity > 0 ? foodTotal + shippingFee : 0;
 
   const progressPercentage =
-    totalPortions > 0 ? (remainingPortions / totalPortions) * 100 : 0;
+    totalPortions > 0
+      ? Math.min(100, Math.max(0, (remainingPortions / totalPortions) * 100))
+      : 0;
   const isQuotaExceeded = quantity > remainingPortions;
   const isBatchUnavailable = !isBatchOpen || remainingPortions <= 0;
 
@@ -57,7 +60,7 @@ export default function CheckoutPage() {
     }
   }, [orderMethod]);
 
-  // Fungsi sinkronisasi pengaturan & kuota batch (dipakai saat awal & Realtime)
+  // Fungsi sinkronisasi pengaturan & kuota batch
   const syncBatchAndQuota = useCallback(async () => {
     const [{ data: settingsData }, { data: quotaData, error: quotaError }] =
       await Promise.all([
@@ -173,24 +176,27 @@ export default function CheckoutPage() {
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || submitting) return;
+    setFormError(null);
 
     if (isBatchUnavailable) {
-      alert("Maaf, sesi Pre-Order sudah ditutup atau kuota sudah habis.");
+      setFormError(
+        "Maaf, sesi Pre-Order sudah ditutup atau kuota sudah habis.",
+      );
       return;
     }
 
     if (quantity <= 0 || quantity > remainingPortions) {
-      alert("Jumlah porsi tidak valid atau melebihi sisa kuota.");
+      setFormError("Jumlah porsi tidak valid atau melebihi sisa kuota.");
       return;
     }
 
     if (!recipientName.trim() || !phone.trim()) {
-      alert("Nama penerima dan nomor telepon wajib diisi.");
+      setFormError("Nama penerima dan nomor telepon wajib diisi.");
       return;
     }
 
     if (orderMethod === "delivery" && !googleMapsLink.trim()) {
-      alert(
+      setFormError(
         "Silakan tentukan titik lokasi pengantaran Delivery pada peta terlebih dahulu.",
       );
       return;
@@ -215,7 +221,7 @@ export default function CheckoutPage() {
       );
 
       if (error) {
-        alert(error.message || "Gagal memproses pesanan.");
+        setFormError(error.message || "Gagal memproses pesanan.");
         setSubmitting(false);
         return;
       }
@@ -228,16 +234,16 @@ export default function CheckoutPage() {
       }
     } catch (err: any) {
       console.error("Unexpected Exception:", err);
-      alert(`Terjadi kesalahan sistem: ${err.message || String(err)}`);
+      setFormError(`Terjadi kesalahan sistem: ${err.message || String(err)}`);
       setSubmitting(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center font-arial">
-        <div className="flex items-center gap-3 text-text-main/70 font-medium">
-          <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <div className="min-h-screen bg-background flex items-center justify-center p-4 font-arial">
+        <div className="flex items-center gap-3 text-sm text-text-main/70 font-medium">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent shrink-0" />
           <span>Memuat data checkout...</span>
         </div>
       </div>
@@ -245,24 +251,24 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background font-arial pb-28 pt-24">
+    <div className="min-h-screen bg-background font-arial pb-32 sm:pb-28 pt-20 sm:pt-24">
       <Navbar user={user} profile={profile} alwaysSolid={true} />
 
-      <main className="w-full px-6 lg:px-40 pt-6 lg:pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start font-arial animate-fade-up">
+      <main className="w-full px-4 sm:px-6 lg:px-40 pt-3 sm:pt-6 lg:pt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-start font-arial animate-fade-up">
         {/* Kolom Kiri: Tombol Kembali, Teks Persuasif & Ilustrasi (Sticky di Desktop) */}
         <div className="lg:col-span-5 flex flex-col items-start lg:sticky lg:top-28 font-arial">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-gray-200 text-sm font-bold text-text-main hover:bg-gray-50 hover:border-gray-300 transition mb-6 shadow-xs font-arial"
+            className="min-h-[40px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs sm:text-sm font-semibold text-text-main hover:bg-gray-50 hover:border-gray-300 active:scale-95 transition mb-4 sm:mb-6 shadow-xs font-arial"
           >
             <svg
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.5"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className="w-4 h-4"
+              className="w-4 h-4 shrink-0"
             >
               <path d="M19 12H5" />
               <path d="m12 19-7-7 7-7" />
@@ -270,21 +276,21 @@ export default function CheckoutPage() {
             <span>Kembali</span>
           </Link>
 
-          <h1 className="text-3xl lg:text-[34px] font-extrabold text-text-main leading-tight tracking-tight mb-3 font-arial">
+          <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold text-text-main leading-tight tracking-tight mb-2.5 sm:mb-3 font-arial">
             Pertimbangkan jumlah porsi yang Anda pesan...
           </h1>
-          <p className="text-sm text-text-main/70 leading-relaxed mb-6 max-w-md font-arial">
+          <p className="text-xs sm:text-sm text-text-main/70 leading-relaxed mb-4 sm:mb-6 max-w-md font-arial">
             Pastikan Anda sudah menawarkan teman, sahabat, saudara, orang tua,
             rekan kerja, atasan, bawahan, dan yang lainnya.
           </p>
 
-          <div className="w-full max-w-[320px] flex justify-start items-center pt-2 font-arial">
+          <div className="w-full max-w-[170px] sm:max-w-[230px] lg:max-w-[320px] flex justify-start items-center pt-1 font-arial">
             <Image
               src="/makan-bang.png"
               alt="Ilustrasi Makan Maqlupastina"
               width={320}
               height={320}
-              className="object-contain"
+              className="object-contain w-full h-auto"
               priority
             />
           </div>
@@ -292,36 +298,45 @@ export default function CheckoutPage() {
 
         {/* Kolom Kanan: Kartu Formulir Buat Pesanan */}
         <div className="lg:col-span-7 font-arial">
-          <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-xl border border-gray-100 font-arial">
-            <h2 className="text-2xl font-extrabold text-text-main mb-6 font-arial">
+          <div className="bg-white rounded-3xl p-5 sm:p-6 lg:p-8 shadow-xl border border-gray-100 font-arial">
+            <h2 className="text-xl sm:text-2xl font-bold text-text-main mb-5 sm:mb-6 font-arial">
               Buat Pesanan
             </h2>
 
             {!isBatchOpen && (
-              <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold font-arial">
+              <div className="mb-5 sm:mb-6 p-3.5 sm:p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium leading-relaxed font-arial">
                 Sesi Pre-Order saat ini sedang ditutup oleh dapur. Pemesanan
                 tidak dapat dilakukan sampai batch berikutnya dibuka.
+              </div>
+            )}
+
+            {formError && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-600 text-xs font-medium leading-relaxed font-arial">
+                {formError}
               </div>
             )}
 
             <form
               onSubmit={handleSubmitOrder}
               id="checkout-form"
-              className="flex flex-col gap-6 font-arial"
+              className="flex flex-col gap-5 sm:gap-6 font-arial"
             >
               {/* Metode Pemesanan */}
               <div className="font-arial">
-                <label className="block text-xs font-bold text-text-main mb-2 uppercase tracking-wider font-arial">
+                <label className="block text-xs font-semibold text-text-main/85 mb-2 uppercase tracking-wider font-arial">
                   Metode Pemesanan
                 </label>
 
                 <div
-                  className={`grid ${isDeliveryAllowed ? "grid-cols-2" : "grid-cols-1"} gap-3 p-1.5 bg-gray-50 rounded-2xl border border-gray-100 font-arial`}
+                  className={`grid ${isDeliveryAllowed ? "grid-cols-2" : "grid-cols-1"} gap-2 sm:gap-3 p-1.5 bg-gray-50 rounded-2xl border border-gray-100 font-arial`}
                 >
                   <button
                     type="button"
-                    onClick={() => setOrderMethod("pickup")}
-                    className={`py-2.5 rounded-xl text-sm font-bold transition font-arial ${
+                    onClick={() => {
+                      setOrderMethod("pickup");
+                      setFormError(null);
+                    }}
+                    className={`min-h-[42px] py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition font-arial ${
                       orderMethod === "pickup"
                         ? "bg-primary text-white shadow-md"
                         : "text-text-main/70 hover:text-text-main"
@@ -333,8 +348,11 @@ export default function CheckoutPage() {
                   {isDeliveryAllowed && (
                     <button
                       type="button"
-                      onClick={() => setOrderMethod("delivery")}
-                      className={`py-2.5 rounded-xl text-sm font-bold transition font-arial ${
+                      onClick={() => {
+                        setOrderMethod("delivery");
+                        setFormError(null);
+                      }}
+                      className={`min-h-[42px] py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition font-arial ${
                         orderMethod === "delivery"
                           ? "bg-primary text-white shadow-md"
                           : "text-text-main/70 hover:text-text-main"
@@ -346,7 +364,7 @@ export default function CheckoutPage() {
                 </div>
 
                 {!isDeliveryAllowed && (
-                  <div className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl font-arial">
+                  <div className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl leading-relaxed font-arial">
                     Pengantaran Delivery sedang dinonaktifkan oleh dapur. Hanya
                     tersedia metode Pick Up.
                   </div>
@@ -354,10 +372,10 @@ export default function CheckoutPage() {
 
                 {orderMethod === "pickup" ? (
                   <div className="text-xs text-text-main/70 mt-3 leading-relaxed font-arial space-y-1.5 bg-gray-50 p-3.5 rounded-2xl border border-gray-100">
-                    <p className="text-xs text-text-main/60 leading-relaxed font-arial">
+                    <p className="text-xs text-text-main/65 leading-relaxed font-arial">
                       Anda dapat mengambil pesanan langsung di outlet kami
                       sesuai jadwal batch.{" "}
-                      <span className="text-red-600 block mt-1 font-semibold font-arial">
+                      <span className="text-red-600 block mt-1 font-medium font-arial">
                         Pesanan yang sudah dibuat tidak dapat dibatalkan secara
                         mandiri.
                       </span>
@@ -365,7 +383,7 @@ export default function CheckoutPage() {
                   </div>
                 ) : (
                   <div className="text-xs text-text-main/70 mt-3 leading-relaxed font-arial space-y-1.5 bg-gray-50 p-3.5 rounded-2xl border border-gray-100">
-                    <p className="font-bold text-text-main font-arial">
+                    <p className="font-semibold text-text-main font-arial">
                       Delivery: Layanan pengantaran langsung ke lokasi Anda.
                     </p>
                     <ul className="list-disc pl-4 space-y-1 text-text-main/70 font-arial">
@@ -378,7 +396,7 @@ export default function CheckoutPage() {
                         aktif yang dibuka oleh dapur.
                       </li>
                     </ul>
-                    <p className="text-red-600 font-semibold pt-1 font-arial">
+                    <p className="text-red-600 font-medium pt-1 font-arial">
                       Pesanan yang sudah dibuat tidak dapat dibatalkan secara
                       mandiri.
                     </p>
@@ -388,7 +406,7 @@ export default function CheckoutPage() {
 
               {/* Alamat Pengambilan / Pengantaran */}
               <div className="font-arial">
-                <label className="block text-xs font-bold text-text-main mb-2 uppercase tracking-wider font-arial">
+                <label className="block text-xs font-semibold text-text-main/85 mb-2 uppercase tracking-wider font-arial">
                   {orderMethod === "pickup"
                     ? "Alamat Pengambilan"
                     : "Alamat Pengantaran"}
@@ -396,11 +414,11 @@ export default function CheckoutPage() {
 
                 {orderMethod === "pickup" ? (
                   <div className="flex flex-col gap-3 font-arial">
-                    <div className="flex items-center justify-between gap-3 p-4 rounded-2xl border border-gray-200 bg-gray-50/50 font-arial shadow-sm">
-                      <div className="flex items-start gap-3 font-arial">
-                        <span className="text-red-500 mt-0.5">📍</span>
-                        <div className="font-arial">
-                          <h4 className="font-bold text-sm text-text-main font-arial">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border border-gray-200 bg-gray-50/50 font-arial shadow-xs">
+                      <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 font-arial">
+                        <span className="text-red-500 mt-0.5 shrink-0">📍</span>
+                        <div className="min-w-0 font-arial">
+                          <h4 className="font-semibold text-xs sm:text-sm text-text-main font-arial">
                             Gedung Arsitektur / Teknik Informatika
                           </h4>
                           <p className="text-xs text-text-main/60 font-arial leading-relaxed mt-0.5">
@@ -413,14 +431,14 @@ export default function CheckoutPage() {
                         href="https://maps.app.goo.gl/hR6gerMrpKmjL6La6"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="shrink-0 text-xs bg-primary/10 text-primary font-bold px-3 py-2 rounded-xl hover:bg-primary/25 transition font-arial shadow-sm flex items-center gap-1.5"
+                        className="self-start sm:self-center shrink-0 min-h-[38px] text-xs bg-primary/10 text-primary font-semibold px-3.5 py-2 rounded-xl hover:bg-primary/20 active:scale-95 transition font-arial inline-flex items-center justify-center gap-1.5"
                       >
-                        Buka Maps
+                        Buka Maps ↗
                       </a>
                     </div>
 
-                    <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-arial text-xs text-text-main/70 space-y-1">
-                      <p className="font-bold text-text-main font-arial">
+                    <div className="bg-gray-50 p-3.5 sm:p-4 rounded-2xl border border-gray-100 font-arial text-xs text-text-main/70 space-y-1 leading-relaxed">
+                      <p className="font-semibold text-text-main font-arial">
                         Catatan Pengambilan:
                       </p>
                       <p className="font-arial">
@@ -434,19 +452,24 @@ export default function CheckoutPage() {
                     <MapPicker
                       onLocationSelect={(link) => {
                         setGoogleMapsLink(link);
+                        setFormError(null);
                       }}
                     />
 
                     <div className="font-arial">
-                      <label className="block text-xs font-bold text-text-main mb-1.5 uppercase tracking-wider font-arial">
+                      <label
+                        htmlFor="checkout-detail-address"
+                        className="block text-xs font-semibold text-text-main/85 mb-1.5 uppercase tracking-wider font-arial"
+                      >
                         Detail Alamat / Patokan (Opsional)
                       </label>
                       <textarea
+                        id="checkout-detail-address"
                         value={detailAddress}
                         onChange={(e) => setDetailAddress(e.target.value)}
                         placeholder="Contoh: Pagar hitam, dekat pos satpam"
                         rows={2}
-                        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial resize-none"
+                        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial resize-none"
                       />
                     </div>
                   </div>
@@ -456,43 +479,54 @@ export default function CheckoutPage() {
               {/* Nama Penerima & Nomor Telepon */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-arial">
                 <div>
-                  <label className="block text-xs font-bold text-text-main mb-1.5 uppercase tracking-wider font-arial">
+                  <label
+                    htmlFor="checkout-recipient"
+                    className="block text-xs font-semibold text-text-main/85 mb-1.5 uppercase tracking-wider font-arial"
+                  >
                     Nama Penerima
                   </label>
                   <input
+                    id="checkout-recipient"
                     type="text"
                     required
+                    autoComplete="name"
                     value={recipientName}
                     onChange={(e) => setRecipientName(e.target.value)}
                     placeholder="Contoh: Fatahillah"
-                    className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
+                    className="w-full px-4 py-3 border border-gray-200 rounded-xl text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-text-main mb-1.5 uppercase tracking-wider font-arial">
+                  <label
+                    htmlFor="checkout-phone"
+                    className="block text-xs font-semibold text-text-main/85 mb-1.5 uppercase tracking-wider font-arial"
+                  >
                     Nomor Telepon / WhatsApp
                   </label>
                   <input
+                    id="checkout-phone"
                     type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="08123456789"
-                    className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
+                    className="w-full px-4 py-3 border border-gray-200 rounded-xl text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
                   />
                 </div>
               </div>
 
               {/* Jumlah Porsi */}
               <div className="font-arial">
-                <h3 className="text-lg font-extrabold text-text-main mb-2 font-arial">
+                <h3 className="text-base sm:text-lg font-bold text-text-main mb-2 font-arial">
                   Jumlah Porsi
                 </h3>
                 <div className="flex justify-between items-center mb-2 font-arial">
-                  <span className="text-xs font-bold text-text-main/70 font-arial">
+                  <span className="text-xs font-medium text-text-main/70 font-arial">
                     Porsi yang tersisa
                   </span>
-                  <span className="text-xs font-bold text-text-main font-arial">
+                  <span className="text-xs font-semibold text-text-main font-arial">
                     {remainingPortions}/{totalPortions}
                   </span>
                 </div>
@@ -501,37 +535,43 @@ export default function CheckoutPage() {
                   <div
                     className="h-full bg-primary rounded-full transition-all duration-300 font-arial"
                     style={{ width: `${progressPercentage}%` }}
-                  ></div>
+                  />
                 </div>
 
                 <div className="flex items-center justify-center gap-6 py-2 font-arial">
                   <button
                     type="button"
+                    aria-label="Kurangi jumlah porsi"
                     disabled={quantity <= 0 || isBatchUnavailable}
-                    onClick={() => setQuantity(Math.max(0, quantity - 1))}
-                    className="w-10 h-10 rounded-full bg-primary text-white font-bold flex items-center justify-center hover:opacity-90 disabled:opacity-40 transition font-arial text-lg shadow-sm"
+                    onClick={() => {
+                      setQuantity(Math.max(0, quantity - 1));
+                      setFormError(null);
+                    }}
+                    className="w-11 h-11 rounded-full bg-primary text-white font-semibold flex items-center justify-center hover:opacity-90 active:scale-95 disabled:opacity-40 transition font-arial text-lg shadow-sm"
                   >
                     -
                   </button>
-                  <span className="text-2xl font-extrabold text-text-main font-arial w-12 text-center">
+                  <span className="text-xl sm:text-2xl font-bold text-text-main font-arial w-12 text-center select-none">
                     {quantity}
                   </span>
                   <button
                     type="button"
+                    aria-label="Tambah jumlah porsi"
                     disabled={
                       quantity >= remainingPortions || isBatchUnavailable
                     }
-                    onClick={() =>
-                      setQuantity(Math.min(remainingPortions, quantity + 1))
-                    }
-                    className="w-10 h-10 rounded-full bg-primary text-white font-bold flex items-center justify-center hover:opacity-90 disabled:opacity-40 transition font-arial text-lg shadow-sm"
+                    onClick={() => {
+                      setQuantity(Math.min(remainingPortions, quantity + 1));
+                      setFormError(null);
+                    }}
+                    className="w-11 h-11 rounded-full bg-primary text-white font-semibold flex items-center justify-center hover:opacity-90 active:scale-95 disabled:opacity-40 transition font-arial text-lg shadow-sm"
                   >
                     +
                   </button>
                 </div>
 
                 {(isQuotaExceeded || remainingPortions === 0) && (
-                  <p className="text-xs text-red-500 text-center mt-2 font-semibold font-arial">
+                  <p className="text-xs text-red-500 text-center mt-2 font-medium font-arial">
                     Kuota tidak cukup / Kuota habis.
                   </p>
                 )}
@@ -539,18 +579,18 @@ export default function CheckoutPage() {
 
               {/* Metode Pembayaran */}
               <div className="font-arial">
-                <label className="block text-xs font-bold text-text-main mb-2 uppercase tracking-wider font-arial">
+                <label className="block text-xs font-semibold text-text-main/85 mb-2 uppercase tracking-wider font-arial">
                   Metode Pembayaran
                 </label>
-                <div className="flex flex-col gap-3 font-arial">
+                <div className="flex flex-col gap-2.5 sm:gap-3 font-arial">
                   <label
-                    className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition font-arial ${
+                    className={`min-h-[52px] flex items-center justify-between p-3.5 sm:p-4 rounded-2xl border cursor-pointer transition font-arial ${
                       paymentMethod === "qris"
                         ? "border-primary bg-primary/5"
                         : "border-gray-200 bg-white"
                     }`}
                   >
-                    <span className="text-sm font-bold text-text-main font-arial">
+                    <span className="text-sm font-semibold text-text-main font-arial">
                       QRIS
                     </span>
                     <input
@@ -563,7 +603,7 @@ export default function CheckoutPage() {
                   </label>
 
                   <label
-                    className={`flex items-center justify-between p-4 rounded-2xl border transition font-arial ${
+                    className={`min-h-[52px] flex items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border transition font-arial ${
                       orderMethod === "delivery"
                         ? "opacity-50 bg-gray-100 border-gray-200 cursor-not-allowed"
                         : paymentMethod === "tunai"
@@ -572,11 +612,11 @@ export default function CheckoutPage() {
                     }`}
                   >
                     <div className="font-arial">
-                      <span className="text-sm font-bold text-text-main font-arial block">
+                      <span className="text-sm font-semibold text-text-main font-arial block">
                         Tunai
                       </span>
                       {orderMethod === "delivery" && (
-                        <span className="text-[11px] text-text-main/60 font-arial">
+                        <span className="text-[11px] text-text-main/60 leading-snug block font-arial">
                           Tidak tersedia untuk metode pengantaran Delivery
                         </span>
                       )}
@@ -587,7 +627,7 @@ export default function CheckoutPage() {
                       disabled={orderMethod === "delivery"}
                       checked={paymentMethod === "tunai"}
                       onChange={() => setPaymentMethod("tunai")}
-                      className="w-4 h-4 text-primary focus:ring-primary accent-primary disabled:cursor-not-allowed"
+                      className="w-4 h-4 text-primary focus:ring-primary accent-primary disabled:cursor-not-allowed shrink-0"
                     />
                   </label>
                 </div>
@@ -598,17 +638,17 @@ export default function CheckoutPage() {
       </main>
 
       {/* Sticky Bottom Bar Total & Checkout */}
-      <div className="fixed bottom-0 left-0 w-full bg-white border-t border-gray-200 py-4 px-6 lg:px-40 flex justify-between items-center z-40 font-arial shadow-lg">
-        <div className="font-arial">
+      <div className="fixed bottom-0 left-0 w-full bg-white/95 backdrop-blur-md border-t border-gray-200 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-4 px-4 sm:px-6 lg:px-40 flex justify-between items-center gap-3 z-40 font-arial shadow-lg">
+        <div className="min-w-0 font-arial">
           {orderMethod === "delivery" && quantity > 0 && (
-            <span className="text-xs text-text-main/60 block font-arial">
+            <span className="text-[11px] sm:text-xs text-text-main/60 block truncate font-arial">
               Rp {foodTotal.toLocaleString("id-ID")} + Ongkir Rp 5.000
             </span>
           )}
-          <span className="text-xs text-text-main/60 block font-arial">
+          <span className="text-[11px] sm:text-xs text-text-main/60 block font-arial">
             Total Pembayaran
           </span>
-          <span className="text-xl font-extrabold text-text-main font-arial">
+          <span className="text-lg sm:text-xl font-bold text-text-main block truncate font-arial">
             Rp {totalPayment.toLocaleString("id-ID")}
           </span>
         </div>
@@ -622,12 +662,12 @@ export default function CheckoutPage() {
             isQuotaExceeded ||
             (orderMethod === "delivery" && !googleMapsLink)
           }
-          className="bg-primary text-white font-bold px-8 py-3.5 rounded-xl hover:opacity-90 transition shadow-lg text-sm disabled:opacity-50 disabled:cursor-not-allowed font-arial flex items-center gap-2"
+          className="min-h-[46px] bg-primary text-white font-semibold px-4 sm:px-7 py-3 rounded-xl hover:opacity-90 active:scale-[0.99] transition shadow-lg text-xs sm:text-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 font-arial flex items-center justify-center gap-2"
         >
           {submitting && (
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent shrink-0" />
           )}
-          {submitting ? "Memproses..." : "Lanjut ke Pembayaran"}
+          <span>{submitting ? "Memproses..." : "Lanjut ke Pembayaran"}</span>
         </button>
       </div>
     </div>

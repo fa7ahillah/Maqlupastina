@@ -14,10 +14,36 @@
   --font-sans: var(--font-arial);
 }
 
-body {
-  background-color: var(--color-background);
-  color: var(--color-text-main);
-  font-family: var(--font-arial);
+@layer base {
+  html {
+    /* Mencegah pembesaran font otomatis oleh browser seluler (terutama iOS Safari) */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* Mencegah overflow horizontal tanpa merusak position: sticky */
+    overflow-x: clip;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-text-main);
+    font-family: var(--font-arial);
+    overflow-x: clip;
+    min-height: 100dvh;
+    /* Mencegah pull-to-refresh tidak sengaja saat menggeser modal di ponsel */
+    overscroll-behavior-y: contain;
+    /* Menghilangkan sorotan biru bawaan browser saat tombol disentuh */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Memastikan tombol & elemen interaktif responsif terhadap sentuhan tanpa delay */
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
 }
 
 @keyframes fadeIn {
@@ -49,6 +75,17 @@ body {
   }
 }
 
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .animate-slideLeft {
   animation: slideLeft 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -61,21 +98,27 @@ body {
   animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes fadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .animate-fade-up {
   animation: fadeUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-fade-up-delay {
   animation: fadeUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
+}
+
+/* Menghormati pengaturan hemat daya / kurangi gerakan pada ponsel pengguna */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-slideLeft,
+  .animate-fadeIn,
+  .animate-scaleUp,
+  .animate-fade-up,
+  .animate-fade-up-delay {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }

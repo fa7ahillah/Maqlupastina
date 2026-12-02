@@ -47,6 +47,7 @@ export default function OrderTeaser({
 }: OrderTeaserProps) {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isCheckingProfile, setIsCheckingProfile] = useState(false);
 
   const [isBatchOpen, setIsBatchOpen] = useState(initialBatchOpen);
   const [totalBatchPortions, setTotalBatchPortions] = useState(initialTotal);
@@ -146,36 +147,46 @@ export default function OrderTeaser({
   }, [supabase]);
 
   const progressPercentage =
-    totalBatchPortions > 0 ? (remainingPortions / totalBatchPortions) * 100 : 0;
+    totalBatchPortions > 0
+      ? Math.min(
+          100,
+          Math.max(0, (remainingPortions / totalBatchPortions) * 100),
+        )
+      : 0;
 
   const isSoldOut = remainingPortions <= 0;
   const formattedBatchDate = formatBatchDate(rawBatchDate);
 
   const handleProceedToOrder = async () => {
-    if (!isBatchOpen || isSoldOut) return;
+    if (!isBatchOpen || isSoldOut || isCheckingProfile) return;
 
     if (!user) {
       setIsAuthModalOpen(true);
       return;
     }
 
-    const { data, error } = await supabase
-      .from("users")
-      .select("nick_name, phone")
-      .eq("id", user.id)
-      .single();
+    setIsCheckingProfile(true);
+    try {
+      const { data, error } = await supabase
+        .from("users")
+        .select("nick_name, phone")
+        .eq("id", user.id)
+        .single();
 
-    if (error || !data?.nick_name || !data?.phone) {
-      setIsProfileModalOpen(true);
-    } else {
-      router.push("/checkout");
+      if (error || !data?.nick_name || !data?.phone) {
+        setIsProfileModalOpen(true);
+      } else {
+        router.push("/checkout");
+      }
+    } finally {
+      setIsCheckingProfile(false);
     }
   };
 
   return (
     <div className="flex flex-col h-full w-full justify-between font-arial">
       <div className="font-arial">
-        <h3 className="text-3xl font-arial font-extrabold text-text-main mb-3 leading-tight">
+        <h3 className="text-2xl sm:text-3xl font-arial font-bold text-text-main mb-2.5 sm:mb-3 leading-tight">
           {!isBatchOpen
             ? "Batch Saat Ini Ditutup"
             : isSoldOut
@@ -184,7 +195,7 @@ export default function OrderTeaser({
         </h3>
 
         <div
-          className={`inline-block px-3 py-1.5 rounded-full text-xs font-arial font-bold mb-4 w-fit shadow-sm ${
+          className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-arial font-semibold mb-3.5 sm:mb-4 max-w-full leading-snug shadow-xs ${
             !isBatchOpen || isSoldOut
               ? "bg-red-100 text-red-700"
               : "bg-background text-primary"
@@ -197,7 +208,7 @@ export default function OrderTeaser({
               : `Pre-Order Batch ${formattedBatchDate}`}
         </div>
 
-        <p className="text-text-main/80 text-sm mb-4 leading-relaxed font-arial font-medium">
+        <p className="text-text-main/80 text-xs sm:text-sm mb-3.5 sm:mb-4 leading-relaxed font-arial font-normal">
           {!isBatchOpen
             ? "Dapur sedang tidak membuka sesi pre-order baru saat ini. Silakan nantikan batch berikutnya."
             : isSoldOut
@@ -207,15 +218,15 @@ export default function OrderTeaser({
 
         {isBatchOpen && (
           <>
-            <p className="text-xl font-arial font-extrabold text-text-main mb-6">
+            <p className="text-lg sm:text-xl font-arial font-bold text-text-main mb-5 sm:mb-6">
               Hanya Rp{pricePerPortion.toLocaleString("id-ID")}!
             </p>
 
-            <div className="mb-6 font-arial">
-              <div className="flex justify-between text-xs font-arial font-bold text-text-main mb-2">
+            <div className="mb-5 sm:mb-6 font-arial">
+              <div className="flex justify-between text-xs font-arial font-semibold text-text-main/85 mb-2">
                 <span>Porsi yang tersisa</span>
                 <span
-                  className={`font-bold font-arial ${
+                  className={`font-semibold font-arial ${
                     isSoldOut ? "text-red-600 animate-pulse" : "text-text-main"
                   }`}
                 >
@@ -228,7 +239,7 @@ export default function OrderTeaser({
                     isSoldOut ? "bg-red-500" : "bg-orange-500"
                   }`}
                   style={{ width: `${progressPercentage}%` }}
-                ></div>
+                />
               </div>
             </div>
           </>
@@ -236,21 +247,29 @@ export default function OrderTeaser({
       </div>
 
       <button
+        type="button"
         onClick={handleProceedToOrder}
-        disabled={!isBatchOpen || isSoldOut}
-        className={`w-full font-arial font-bold py-3.5 rounded-xl transition-all shadow-lg text-sm mt-auto ${
+        disabled={!isBatchOpen || isSoldOut || isCheckingProfile}
+        className={`w-full min-h-[46px] font-arial font-semibold py-3 px-4 rounded-xl transition-all active:scale-[0.99] shadow-lg text-sm mt-auto flex items-center justify-center gap-2 ${
           !isBatchOpen || isSoldOut
             ? "bg-gray-200 text-gray-400 cursor-not-allowed shadow-none"
-            : "bg-primary text-white hover:opacity-90"
+            : "bg-primary text-white hover:opacity-90 disabled:opacity-70"
         }`}
       >
-        {!isBatchOpen
-          ? "Batch Ditutup"
-          : isSoldOut
-            ? "Kuota Habis (Sold Out)"
-            : user
-              ? "Pre-Order"
-              : "Masuk untuk Pesan"}
+        {isCheckingProfile ? (
+          <>
+            <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+            <span>Memuat...</span>
+          </>
+        ) : !isBatchOpen ? (
+          "Batch Ditutup"
+        ) : isSoldOut ? (
+          "Kuota Habis (Sold Out)"
+        ) : user ? (
+          "Pre-Order"
+        ) : (
+          "Masuk untuk Pesan"
+        )}
       </button>
 
       {user && (
