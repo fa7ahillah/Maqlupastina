@@ -573,7 +573,7 @@ export default function CustomerOrderDetailPage() {
                 <span className="font-semibold text-text-main text-right font-arial">
                   {formattedScheduleDate}
                   <br />
-                  (08.00 - 11.00 WITA)
+                  (13.00 WITA)
                 </span>
               </div>
             </div>
