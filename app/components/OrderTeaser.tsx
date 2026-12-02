@@ -31,7 +31,7 @@ export default function OrderTeaser({
   const router = useRouter();
 
   const batchDate = "Rabu, 16 Sep 2026";
-  const price = "Rp10.000";
+  const price = "Rp15.000";
 
   // Sinkronisasi data awal dari SSR
   useEffect(() => {
