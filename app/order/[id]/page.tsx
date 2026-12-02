@@ -5,6 +5,36 @@ import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/client";
 import Navbar from "@/app/components/Navbar";
 
+function formatBatchDateShortIndonesian(
+  rawDate?: string | null,
+  fallbackIso?: string | null,
+): string {
+  const cleaned = rawDate ? String(rawDate).replace(/^"|"$/g, "").trim() : "";
+
+  if (cleaned) {
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
+    if (isoMatch) {
+      const [, year, month, day] = isoMatch;
+      const localDate = new Date(Number(year), Number(month) - 1, Number(day));
+      return new Intl.DateTimeFormat("id-ID", {
+        weekday: "long",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }).format(localDate);
+    }
+    return cleaned;
+  }
+
+  if (!fallbackIso) return "-";
+  return new Date(fallbackIso).toLocaleDateString("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export default function CustomerOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -13,6 +43,7 @@ export default function CustomerOrderDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [order, setOrder] = useState<any>(null);
+  const [batchDate, setBatchDate] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
 
@@ -36,7 +67,7 @@ export default function CustomerOrderDetailPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Fungsi Fetch Detail Pesanan
+  // Fungsi Fetch Detail Pesanan & Jadwal Batch
   const fetchOrderDetail = useCallback(async () => {
     if (!orderId) return;
     try {
@@ -46,25 +77,34 @@ export default function CustomerOrderDetailPage() {
 
       setCurrentUser(user || null);
 
-      if (user) {
-        const { data: profile } = await supabase
-          .from("users")
-          .select("*")
-          .eq("id", user.id)
-          .single();
-        setUserProfile(profile || null);
-      }
+      const profilePromise = user
+        ? supabase.from("users").select("*").eq("id", user.id).single()
+        : Promise.resolve({ data: null });
 
-      const { data: orderData, error: orderError } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("id", orderId)
-        .single();
+      const [
+        { data: profile },
+        { data: orderData, error: orderError },
+        { data: batchSetting },
+      ] = await Promise.all([
+        profilePromise,
+        supabase.from("orders").select("*").eq("id", orderId).single(),
+        supabase
+          .from("settings")
+          .select("value")
+          .eq("key", "batch_date")
+          .maybeSingle(),
+      ]);
+
+      setUserProfile(profile || null);
 
       if (orderError || !orderData) {
         showToast("Pesanan tidak ditemukan.", "error");
         router.push("/");
         return;
+      }
+
+      if (batchSetting && batchSetting.value !== null) {
+        setBatchDate(String(batchSetting.value).replace(/^"|"$/g, "").trim());
       }
 
       setOrder(orderData);
@@ -86,7 +126,7 @@ export default function CustomerOrderDetailPage() {
     return () => window.removeEventListener("focus", handleWindowFocus);
   }, [fetchOrderDetail]);
 
-  // Realtime Listener
+  // Realtime Listener untuk Status Pesanan & Tanggal Batch
   useEffect(() => {
     if (!orderId) return;
 
@@ -105,6 +145,22 @@ export default function CustomerOrderDetailPage() {
           if (payload.new) {
             setOrder(payload.new);
             showToast("Status pesanan telah diperbarui oleh Dapur!", "success");
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "settings",
+          filter: "key=eq.batch_date",
+        },
+        (payload: any) => {
+          if (payload.new && payload.new.value !== undefined) {
+            setBatchDate(
+              String(payload.new.value).replace(/^"|"$/g, "").trim(),
+            );
           }
         },
       )
@@ -183,14 +239,14 @@ export default function CustomerOrderDetailPage() {
     ? `#MQLP-${order.id.slice(0, 5).toUpperCase()}`
     : `#MQLD-${order.id.slice(0, 5).toUpperCase()}`;
 
-  const formattedDate = order.created_at
-    ? new Date(order.created_at).toLocaleDateString("id-ID", {
-        weekday: "long",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : "-";
+  const shippingFee = isPickup ? 0 : 5000;
+  const totalPrice = order.total_price ?? 0;
+  const foodSubtotal = Math.max(0, totalPrice - shippingFee);
+
+  const formattedScheduleDate = formatBatchDateShortIndonesian(
+    batchDate,
+    order.created_at,
+  );
 
   const renderCustomerPaymentStatus = () => {
     if (order.status === "dibatalkan") {
@@ -503,10 +559,19 @@ export default function CustomerOrderDetailPage() {
                 </div>
               </div>
 
+              {!isPickup && order.detail_address && (
+                <div className="flex justify-between items-start gap-4 font-arial">
+                  <span className="shrink-0">Patokan:</span>
+                  <span className="font-semibold text-text-main text-right font-arial">
+                    {order.detail_address}
+                  </span>
+                </div>
+              )}
+
               <div className="flex justify-between font-arial">
                 <span>Jadwal / Waktu:</span>
                 <span className="font-semibold text-text-main text-right font-arial">
-                  {formattedDate}
+                  {formattedScheduleDate}
                   <br />
                   (08.00 - 11.00 WITA)
                 </span>
@@ -522,14 +587,25 @@ export default function CustomerOrderDetailPage() {
               Ringkasan Item & Pembayaran
             </h2>
 
-            <div className="flex justify-between items-center text-xs font-semibold text-text-main pt-1 font-arial">
-              <span>{order.quantity || 1}x Maqluba</span>
-              <span>Rp{(order.total_price ?? 0).toLocaleString("id-ID")}</span>
+            <div className="space-y-2 pt-1 font-arial">
+              <div className="flex justify-between items-center text-xs font-semibold text-text-main font-arial">
+                <span>{order.quantity || 1}x Maqluba</span>
+                <span>Rp{foodSubtotal.toLocaleString("id-ID")}</span>
+              </div>
+
+              {!isPickup && (
+                <div className="flex justify-between items-center text-xs text-text-main/70 font-arial">
+                  <span>Ongkos Kirim (Delivery)</span>
+                  <span className="font-semibold text-text-main font-arial">
+                    Rp{shippingFee.toLocaleString("id-ID")}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-between text-sm font-bold text-text-main pt-3 border-t border-gray-100 font-arial">
               <span>Total Pembayaran</span>
-              <span>Rp{(order.total_price ?? 0).toLocaleString("id-ID")}</span>
+              <span>Rp{totalPrice.toLocaleString("id-ID")}</span>
             </div>
           </div>
         </div>
