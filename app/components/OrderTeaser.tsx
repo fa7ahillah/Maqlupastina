@@ -21,7 +21,6 @@ function formatBatchDate(rawDate?: string): string {
   const cleaned = String(rawDate).replace(/^"|"$/g, "").trim();
   if (!cleaned) return "Jadwal Belum Ditentukan";
 
-  // Jika format YYYY-MM-DD dari input date Admin, parse secara lokal agar tidak tergeser UTC
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
   if (isoMatch) {
     const [, year, month, day] = isoMatch;
@@ -64,7 +63,7 @@ export default function OrderTeaser({
     setIsBatchOpen(initialBatchOpen);
     setTotalBatchPortions(initialTotal);
     setRemainingPortions(initialRemaining);
-    if (initialBatchDate) setRawBatchDate(initialBatchDate);
+    if (initialBatchDate !== undefined) setRawBatchDate(initialBatchDate);
     if (initialPricePerPortion) setPricePerPortion(initialPricePerPortion);
   }, [
     initialBatchOpen,
@@ -184,9 +183,31 @@ export default function OrderTeaser({
   };
 
   return (
-    <div className="flex flex-col h-full w-full justify-between font-arial">
-      <div className="font-arial">
-        <h3 className="text-2xl sm:text-3xl font-arial font-bold text-text-main mb-2.5 sm:mb-3 leading-tight">
+    <div className="flex flex-col w-full gap-5 font-arial">
+      {/* Bagian Header & Status */}
+      <div className="space-y-2.5 font-arial">
+        <div
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-arial font-semibold max-w-full leading-snug ${
+            !isBatchOpen || isSoldOut
+              ? "bg-red-50 text-red-700 border border-red-200/80"
+              : "bg-background text-primary border border-primary/15"
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              !isBatchOpen || isSoldOut ? "bg-red-500" : "bg-emerald-500"
+            }`}
+          />
+          <span className="truncate">
+            {!isBatchOpen
+              ? "Pemesanan Ditutup Sementara"
+              : isSoldOut
+                ? "Kuota Batch Ini Habis"
+                : `Pre-Order • ${formattedBatchDate}`}
+          </span>
+        </div>
+
+        <h3 className="text-2xl sm:text-3xl font-arial font-bold text-text-main leading-tight tracking-tight">
           {!isBatchOpen
             ? "Batch Saat Ini Ditutup"
             : isSoldOut
@@ -194,66 +215,59 @@ export default function OrderTeaser({
               : "Sudah.. Pesan saja."}
         </h3>
 
-        <div
-          className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-arial font-semibold mb-3.5 sm:mb-4 max-w-full leading-snug shadow-xs ${
-            !isBatchOpen || isSoldOut
-              ? "bg-red-100 text-red-700"
-              : "bg-background text-primary"
-          }`}
-        >
-          {!isBatchOpen
-            ? "Pemesanan Ditutup Sementara"
-            : isSoldOut
-              ? "Sold Out Batch Ini"
-              : `Pre-Order Batch ${formattedBatchDate}`}
-        </div>
-
-        <p className="text-text-main/80 text-xs sm:text-sm mb-3.5 sm:mb-4 leading-relaxed font-arial font-normal">
+        <p className="text-text-main/75 text-xs sm:text-sm leading-relaxed font-arial font-normal">
           {!isBatchOpen
             ? "Dapur sedang tidak membuka sesi pre-order baru saat ini. Silakan nantikan batch berikutnya."
             : isSoldOut
-              ? "Semua porsi untuk batch kali ini telah lunas dipesan. Nantikan pembukaan batch selanjutnya!"
+              ? "Semua porsi untuk sesi ini telah dipesan. Nantikan pembukaan batch selanjutnya!"
               : `Hanya tersedia ${totalBatchPortions} porsi! Pesan sebelum kehabisan.`}
         </p>
-
-        {isBatchOpen && (
-          <>
-            <p className="text-lg sm:text-xl font-arial font-bold text-text-main mb-5 sm:mb-6">
-              Hanya Rp{pricePerPortion.toLocaleString("id-ID")}!
-            </p>
-
-            <div className="mb-5 sm:mb-6 font-arial">
-              <div className="flex justify-between text-xs font-arial font-semibold text-text-main/85 mb-2">
-                <span>Porsi yang tersisa</span>
-                <span
-                  className={`font-semibold font-arial ${
-                    isSoldOut ? "text-red-600 animate-pulse" : "text-text-main"
-                  }`}
-                >
-                  {remainingPortions}/{totalBatchPortions}
-                </span>
-              </div>
-              <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    isSoldOut ? "bg-red-500" : "bg-orange-500"
-                  }`}
-                  style={{ width: `${progressPercentage}%` }}
-                />
-              </div>
-            </div>
-          </>
-        )}
       </div>
 
+      {/* Bagian Info Harga & Kuota (Hanya tampil saat Batch Buka) */}
+      {isBatchOpen && (
+        <div className="space-y-4 pt-3 border-t border-gray-100 font-arial">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-text-main/60">
+              Harga per porsi
+            </span>
+            <span className="text-lg sm:text-xl font-arial font-bold text-text-main">
+              Rp{pricePerPortion.toLocaleString("id-ID")}
+            </span>
+          </div>
+
+          <div className="space-y-2 font-arial">
+            <div className="flex justify-between text-xs font-arial font-semibold text-text-main/85">
+              <span>Porsi yang tersisa</span>
+              <span
+                className={`font-semibold font-arial ${
+                  isSoldOut ? "text-red-600 animate-pulse" : "text-text-main"
+                }`}
+              >
+                {remainingPortions}/{totalBatchPortions}
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  isSoldOut ? "bg-red-500" : "bg-orange-500"
+                }`}
+                style={{ width: `${progressPercentage}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tombol Aksi Utama */}
       <button
         type="button"
         onClick={handleProceedToOrder}
         disabled={!isBatchOpen || isSoldOut || isCheckingProfile}
-        className={`w-full min-h-[46px] font-arial font-semibold py-3 px-4 rounded-xl transition-all active:scale-[0.99] shadow-lg text-sm mt-auto flex items-center justify-center gap-2 ${
+        className={`w-full min-h-[46px] font-arial font-semibold py-3 px-4 rounded-xl transition-all active:scale-[0.99] text-sm flex items-center justify-center gap-2 ${
           !isBatchOpen || isSoldOut
-            ? "bg-gray-200 text-gray-400 cursor-not-allowed shadow-none"
-            : "bg-primary text-white hover:opacity-90 disabled:opacity-70"
+            ? "bg-gray-100 border border-gray-200 text-text-main/45 cursor-not-allowed"
+            : "bg-primary text-white hover:opacity-90 shadow-md disabled:opacity-70"
         }`}
       >
         {isCheckingProfile ? (

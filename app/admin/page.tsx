@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/client";
 import Navbar from "@/app/components/Navbar";
+
+interface BatchRecord {
+  batch_number: number;
+  batch_date: string;
+  total_portions: number;
+  created_at?: string;
+}
 
 function formatBatchDateIndonesian(rawDate?: string): string {
   if (!rawDate) return "Belum ditentukan";
@@ -19,6 +26,26 @@ function formatBatchDateIndonesian(rawDate?: string): string {
       weekday: "long",
       day: "numeric",
       month: "long",
+      year: "numeric",
+    }).format(localDate);
+  }
+
+  return cleaned;
+}
+
+function formatBatchDateCompact(rawDate?: string): string {
+  if (!rawDate) return "Jadwal Belum Diatur";
+
+  const cleaned = String(rawDate).replace(/^"|"$/g, "").trim();
+  if (!cleaned) return "Jadwal Belum Diatur";
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
+  if (isoMatch) {
+    const [, year, month, day] = isoMatch;
+    const localDate = new Date(Number(year), Number(month) - 1, Number(day));
+    return new Intl.DateTimeFormat("id-ID", {
+      day: "numeric",
+      month: "short",
       year: "numeric",
     }).format(localDate);
   }
@@ -43,28 +70,34 @@ function formatWhatsAppUrl(rawPhone?: string | null): string {
 export default function AdminDashboardPage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [statusMessage, setStatusMessage] = useState(
     "Memulai verifikasi admin...",
   );
   const [orders, setOrders] = useState<any[]>([]);
+  const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [activeTab, setActiveTab] = useState<
     "proses" | "selesai" | "dibatalkan"
   >("proses");
   const [currentBatchNumber, setCurrentBatchNumber] = useState<number>(1);
+  const [selectedBatchNumber, setSelectedBatchNumber] = useState<number>(1);
   const [isBatchOpen, setIsBatchOpen] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [isDeliveryActive, setIsDeliveryActive] = useState(false);
 
-  // State Fitur: Jadwal Tanggal Batch
+  // State Custom Dropdown Riwayat Batch
+  const [isBatchDropdownOpen, setIsBatchDropdownOpen] = useState(false);
+
+  // State Fitur: Jadwal Tanggal Batch Aktif
   const [batchDate, setBatchDate] = useState<string>("");
   const [isEditingDate, setIsEditingDate] = useState(false);
   const [tempDate, setTempDate] = useState<string>("");
 
-  // State Fitur: Kapasitas Batch / Stok Maksimal Porsi
+  // State Fitur: Kapasitas Batch / Stok Maksimal Porsi Aktif
   const [totalBatchPortions, setTotalBatchPortions] = useState<number>(30);
   const [isEditingCapacity, setIsEditingCapacity] = useState(false);
   const [tempCapacity, setTempCapacity] = useState<string>("30");
@@ -74,6 +107,10 @@ export default function AdminDashboardPage() {
   const [methodFilter, setMethodFilter] = useState<
     "all" | "pickup" | "delivery"
   >("all");
+
+  // State Modal Khusus Mulai Batch Baru (dengan input tanggal)
+  const [isNewBatchModalOpen, setIsNewBatchModalOpen] = useState(false);
+  const [nextBatchDateInput, setNextBatchDateInput] = useState("");
 
   // State Pop-up Modal Konfirmasi Pertanyaan Custom
   const [modalConfig, setModalConfig] = useState<{
@@ -98,6 +135,31 @@ export default function AdminDashboardPage() {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
+
+  // Tutup dropdown saat klik di luar atau tekan Escape
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsBatchDropdownOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsBatchDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -133,17 +195,35 @@ export default function AdminDashboardPage() {
 
         setProfile(profileData);
 
-        // Ambil Settings
-        const { data: settingData } = await supabase
-          .from("settings")
-          .select("key, value")
-          .in("key", [
-            "delivery_active",
-            "batch_open",
-            "total_batch_portions",
-            "batch_date",
-            "current_batch_number",
-          ]);
+        // Ambil Settings, Batches, dan Orders secara paralel
+        const [
+          { data: settingData },
+          { data: batchesData },
+          { data: ordersData, error: ordersError },
+        ] = await Promise.all([
+          supabase
+            .from("settings")
+            .select("key, value")
+            .in("key", [
+              "delivery_active",
+              "batch_open",
+              "total_batch_portions",
+              "batch_date",
+              "current_batch_number",
+            ]),
+          supabase
+            .from("batches")
+            .select("*")
+            .order("batch_number", { ascending: false }),
+          supabase
+            .from("orders")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        ]);
+
+        let activeBatchNum = 1;
+        let activeDateStr = "";
+        let activePortionsNum = 30;
 
         if (settingData) {
           settingData.forEach((setting) => {
@@ -160,6 +240,7 @@ export default function AdminDashboardPage() {
             if (setting.key === "total_batch_portions") {
               const val = Number(setting.value);
               if (!isNaN(val) && val > 0) {
+                activePortionsNum = val;
                 setTotalBatchPortions(val);
                 setTempCapacity(val.toString());
               }
@@ -168,23 +249,40 @@ export default function AdminDashboardPage() {
               const cleaned = String(setting.value)
                 .replace(/^"|"$/g, "")
                 .trim();
+              activeDateStr = cleaned;
               setBatchDate(cleaned);
               setTempDate(cleaned);
             }
             if (setting.key === "current_batch_number") {
               const batchNum = Number(setting.value);
               if (!isNaN(batchNum) && batchNum >= 1) {
+                activeBatchNum = batchNum;
                 setCurrentBatchNumber(batchNum);
+                setSelectedBatchNumber(batchNum);
               }
             }
           });
         }
 
-        // Muat Seluruh Pesanan
-        const { data: ordersData, error: ordersError } = await supabase
-          .from("orders")
-          .select("*")
-          .order("created_at", { ascending: false });
+        // Pastikan batch aktif tercatat di tabel batches
+        const loadedBatches: BatchRecord[] = batchesData || [];
+        const hasActiveBatchInList = loadedBatches.some(
+          (b) => b.batch_number === activeBatchNum,
+        );
+
+        if (!hasActiveBatchInList) {
+          const newRecord: BatchRecord = {
+            batch_number: activeBatchNum,
+            batch_date: activeDateStr,
+            total_portions: activePortionsNum,
+          };
+          await supabase
+            .from("batches")
+            .upsert(newRecord, { onConflict: "batch_number" });
+          setBatches([newRecord, ...loadedBatches]);
+        } else {
+          setBatches(loadedBatches);
+        }
 
         if (!ordersError && ordersData) {
           const uniqueOrders = Array.from(
@@ -241,6 +339,33 @@ export default function AdminDashboardPage() {
     };
   }, [router, supabase]);
 
+  // Status apakah admin sedang melihat batch aktif atau arsip batch lama
+  const isViewingArchive = selectedBatchNumber !== currentBatchNumber;
+  const selectedBatchMeta = batches.find(
+    (b) => b.batch_number === selectedBatchNumber,
+  );
+
+  // Metadata yang ditampilkan (mengikuti batch yang sedang dipilih di dropdown)
+  const displayedBatchDate = isViewingArchive
+    ? (selectedBatchMeta?.batch_date ?? "")
+    : batchDate;
+  const displayedBatchCapacity = isViewingArchive
+    ? (selectedBatchMeta?.total_portions ?? 30)
+    : totalBatchPortions;
+
+  const batchDateLabel = formatBatchDateCompact(displayedBatchDate);
+  const activeBatchDateLabel = formatBatchDateCompact(batchDate);
+
+  const handleSelectBatch = (chosenBatchNum: number) => {
+    setSelectedBatchNumber(chosenBatchNum);
+    setIsBatchDropdownOpen(false);
+    setIsEditingDate(false);
+    setIsEditingCapacity(false);
+    setSearchQuery("");
+    setMethodFilter("all");
+    setActiveTab(chosenBatchNum === currentBatchNumber ? "proses" : "selesai");
+  };
+
   // Toggle Delivery
   const toggleDelivery = async () => {
     const nextVal = !isDeliveryActive;
@@ -276,8 +401,8 @@ export default function AdminDashboardPage() {
       setIsBatchOpen(nextVal);
       showToast(
         nextVal
-          ? `Batch #${currentBatchNumber} berhasil DIBUKA.`
-          : `Batch #${currentBatchNumber} berhasil DITUTUP.`,
+          ? `Batch (${activeBatchDateLabel}) berhasil DIBUKA.`
+          : `Batch (${activeBatchDateLabel}) berhasil DITUTUP.`,
         "success",
       );
     } else {
@@ -285,33 +410,56 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Simpan Tanggal Jadwal PO
+  // Simpan Tanggal Jadwal PO (Simpan ke settings & batches)
   const handleSaveBatchDate = async () => {
     if (!tempDate.trim()) {
       showToast("Pilih tanggal jadwal batch terlebih dahulu.", "error");
       return;
     }
 
-    const { error } = await supabase
-      .from("settings")
-      .upsert(
-        { key: "batch_date", value: tempDate.trim(), updated_at: new Date() },
-        { onConflict: "key" },
-      );
+    const cleanedDate = tempDate.trim();
+    const [{ error: settingsError }, { error: batchError }] = await Promise.all(
+      [
+        supabase
+          .from("settings")
+          .upsert(
+            { key: "batch_date", value: cleanedDate, updated_at: new Date() },
+            { onConflict: "key" },
+          ),
+        supabase.from("batches").upsert(
+          {
+            batch_number: currentBatchNumber,
+            batch_date: cleanedDate,
+            total_portions: totalBatchPortions,
+          },
+          { onConflict: "batch_number" },
+        ),
+      ],
+    );
 
-    if (!error) {
-      setBatchDate(tempDate.trim());
+    if (!settingsError && !batchError) {
+      setBatchDate(cleanedDate);
+      setBatches((prev) =>
+        prev.map((b) =>
+          b.batch_number === currentBatchNumber
+            ? { ...b, batch_date: cleanedDate }
+            : b,
+        ),
+      );
       setIsEditingDate(false);
       showToast(
-        `Jadwal PO diubah ke ${formatBatchDateIndonesian(tempDate.trim())}.`,
+        `Jadwal PO diubah ke ${formatBatchDateIndonesian(cleanedDate)}.`,
         "success",
       );
     } else {
-      showToast(`Gagal menyimpan tanggal batch: ${error.message}`, "error");
+      showToast(
+        `Gagal menyimpan tanggal batch: ${settingsError?.message || batchError?.message}`,
+        "error",
+      );
     }
   };
 
-  // Simpan Kapasitas Porsi Batch
+  // Simpan Kapasitas Porsi Batch (Simpan ke settings & batches)
   const handleSaveCapacity = async () => {
     const newCap = parseInt(tempCapacity, 10);
     if (isNaN(newCap) || newCap < 1) {
@@ -319,54 +467,116 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    const { error } = await supabase
-      .from("settings")
-      .upsert(
-        { key: "total_batch_portions", value: newCap, updated_at: new Date() },
-        { onConflict: "key" },
-      );
+    const [{ error: settingsError }, { error: batchError }] = await Promise.all(
+      [
+        supabase.from("settings").upsert(
+          {
+            key: "total_batch_portions",
+            value: newCap,
+            updated_at: new Date(),
+          },
+          { onConflict: "key" },
+        ),
+        supabase.from("batches").upsert(
+          {
+            batch_number: currentBatchNumber,
+            batch_date: batchDate,
+            total_portions: newCap,
+          },
+          { onConflict: "batch_number" },
+        ),
+      ],
+    );
 
-    if (!error) {
+    if (!settingsError && !batchError) {
       setTotalBatchPortions(newCap);
+      setBatches((prev) =>
+        prev.map((b) =>
+          b.batch_number === currentBatchNumber
+            ? { ...b, total_portions: newCap }
+            : b,
+        ),
+      );
       setIsEditingCapacity(false);
       showToast(
-        `Kapasitas Batch #${currentBatchNumber} diatur ke ${newCap} porsi.`,
+        `Kapasitas batch (${activeBatchDateLabel}) diatur ke ${newCap} porsi.`,
         "success",
       );
     } else {
-      showToast(`Gagal memperbarui kapasitas batch: ${error.message}`, "error");
+      showToast(
+        `Gagal memperbarui kapasitas batch: ${settingsError?.message || batchError?.message}`,
+        "error",
+      );
     }
   };
 
-  // Mulai Batch Baru (Reset Kuota & Omzet Aktif ke Batch Berikutnya)
+  // Mulai Batch Baru (Arsipkan batch saat ini dan buat baris baru di batches)
   const executeStartNewBatch = async () => {
     setActionLoading(true);
     try {
       const nextBatch = currentBatchNumber + 1;
-      const { error } = await supabase.from("settings").upsert(
-        [
-          {
-            key: "current_batch_number",
-            value: nextBatch,
-            updated_at: new Date(),
-          },
-          { key: "batch_open", value: false, updated_at: new Date() },
-        ],
-        { onConflict: "key" },
-      );
+      const cleanedNewDate = nextBatchDateInput.trim();
 
-      if (!error) {
+      const [{ error: settingsError }, { error: batchError }] =
+        await Promise.all([
+          supabase.from("settings").upsert(
+            [
+              {
+                key: "current_batch_number",
+                value: nextBatch,
+                updated_at: new Date(),
+              },
+              { key: "batch_open", value: false, updated_at: new Date() },
+              {
+                key: "batch_date",
+                value: cleanedNewDate,
+                updated_at: new Date(),
+              },
+            ],
+            { onConflict: "key" },
+          ),
+          supabase.from("batches").upsert(
+            {
+              batch_number: nextBatch,
+              batch_date: cleanedNewDate,
+              total_portions: totalBatchPortions,
+            },
+            { onConflict: "batch_number" },
+          ),
+        ]);
+
+      if (!settingsError && !batchError) {
+        const newBatchItem: BatchRecord = {
+          batch_number: nextBatch,
+          batch_date: cleanedNewDate,
+          total_portions: totalBatchPortions,
+        };
+
         setCurrentBatchNumber(nextBatch);
+        setSelectedBatchNumber(nextBatch);
+        setBatches((prev) => [
+          newBatchItem,
+          ...prev.filter((b) => b.batch_number !== nextBatch),
+        ]);
         setIsBatchOpen(false);
+        setBatchDate(cleanedNewDate);
+        setTempDate(cleanedNewDate);
+        setIsNewBatchModalOpen(false);
+        setNextBatchDateInput("");
         setActiveTab("proses");
         setSearchQuery("");
         setMethodFilter("all");
         showToast(
-          `Berhasil pindah ke Batch #${nextBatch}. Atur tanggal & kuota sebelum membuka PO.`,
+          cleanedNewDate
+            ? `Berhasil memulai batch baru (${formatBatchDateCompact(cleanedNewDate)}).`
+            : "Berhasil memulai batch baru. Atur tanggal & kuota sebelum membuka PO.",
           "success",
         );
       } else {
-        showToast(`Gagal memulai batch baru: ${error.message}`, "error");
+        showToast(
+          `Gagal memulai batch baru: ${settingsError?.message || batchError?.message}`,
+          "error",
+        );
       }
     } catch (err: any) {
       showToast(`Terjadi kesalahan sistem: ${err.message}`, "error");
@@ -465,13 +675,13 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // ISOLASI PESANAN KHUSUS BATCH AKTIF
-  const activeBatchOrders = orders.filter(
-    (o) => (o.batch_number ?? 1) === currentBatchNumber,
+  // ISOLASI PESANAN BERDASARKAN BATCH YANG DIPILIH DI DROPDOWN
+  const selectedBatchOrders = orders.filter(
+    (o) => (o.batch_number ?? 1) === selectedBatchNumber,
   );
 
-  // FILTER OMZET & PORSI VALID PADA BATCH AKTIF
-  const validPaidOrders = activeBatchOrders.filter((o) => {
+  // FILTER OMZET & PORSI VALID PADA BATCH YANG DIPILIH
+  const validPaidOrders = selectedBatchOrders.filter((o) => {
     if (o.status === "dibatalkan") return false;
     if (o.payment_method === "qris" && o.status === "pending") return false;
     return true;
@@ -483,13 +693,13 @@ export default function AdminDashboardPage() {
   );
   const remainingPortions = Math.max(
     0,
-    totalBatchPortions - totalOrderedPortions,
+    displayedBatchCapacity - totalOrderedPortions,
   );
   const progressPercentage =
-    totalBatchPortions > 0
+    displayedBatchCapacity > 0
       ? Math.min(
           100,
-          Math.max(0, (remainingPortions / totalBatchPortions) * 100),
+          Math.max(0, (remainingPortions / displayedBatchCapacity) * 100),
         )
       : 0;
 
@@ -504,14 +714,14 @@ export default function AdminDashboardPage() {
     .filter((o) => o.payment_method === "tunai")
     .reduce((sum, o) => sum + (o.total_price || 0), 0);
 
-  // KELOMPOK TAB PESANAN PADA BATCH AKTIF
-  const inProgressOrders = activeBatchOrders.filter(
+  // KELOMPOK TAB PESANAN PADA BATCH YANG DIPILIH
+  const inProgressOrders = selectedBatchOrders.filter(
     (o) => o.status !== "selesai" && o.status !== "dibatalkan",
   );
-  const completedOrders = activeBatchOrders.filter(
+  const completedOrders = selectedBatchOrders.filter(
     (o) => o.status === "selesai",
   );
-  const canceledOrders = activeBatchOrders.filter(
+  const canceledOrders = selectedBatchOrders.filter(
     (o) => o.status === "dibatalkan",
   );
 
@@ -535,24 +745,26 @@ export default function AdminDashboardPage() {
     return matchesSearch && matchesMethod;
   });
 
+  // Hitung pesanan aktif pada batch aktif (untuk validasi sebelum membuat batch baru)
+  const currentActiveInProgressCount = orders.filter(
+    (o) =>
+      (o.batch_number ?? 1) === currentBatchNumber &&
+      o.status !== "selesai" &&
+      o.status !== "dibatalkan",
+  ).length;
+
   // Trigger Modal Mulai Batch Baru
   const triggerStartNewBatch = () => {
-    if (inProgressOrders.length > 0) {
+    if (currentActiveInProgressCount > 0) {
       showToast(
-        `Selesaikan atau batalkan ${inProgressOrders.length} pesanan aktif di Batch #${currentBatchNumber} terlebih dahulu.`,
+        `Selesaikan atau batalkan ${currentActiveInProgressCount} pesanan aktif pada batch ${activeBatchDateLabel} terlebih dahulu.`,
         "error",
       );
       return;
     }
 
-    setModalConfig({
-      isOpen: true,
-      title: `Mulai Batch #${currentBatchNumber + 1}?`,
-      message: `Batch #${currentBatchNumber} akan diarsipkan dan sistem akan beralih ke Batch #${currentBatchNumber + 1} dengan kuota penuh & omzet Rp0. Status PO otomatis disetel ke TUTUP agar Anda bisa mengatur tanggal & porsi dulu.`,
-      confirmLabel: `Ya, Mulai Batch #${currentBatchNumber + 1}`,
-      variant: "primary",
-      onConfirm: executeStartNewBatch,
-    });
+    setNextBatchDateInput("");
+    setIsNewBatchModalOpen(true);
   };
 
   // Eksekusi Bulk Update
@@ -632,18 +844,18 @@ export default function AdminDashboardPage() {
     });
   };
 
-  // Export CSV (Khusus Batch Aktif)
+  // Export CSV (Mengikuti batch yang dipilih di dropdown)
   const handleExportCSV = () => {
-    if (activeBatchOrders.length === 0) {
+    if (selectedBatchOrders.length === 0) {
       showToast(
-        `Tidak ada data pesanan di Batch #${currentBatchNumber} untuk diexport.`,
+        `Tidak ada data pesanan pada batch (${batchDateLabel}) untuk diexport.`,
         "error",
       );
       return;
     }
 
     const headers = [
-      "Batch",
+      "Tanggal Batch",
       "ID Pesanan",
       "Nama Pemesan",
       "Nomor WhatsApp",
@@ -655,8 +867,8 @@ export default function AdminDashboardPage() {
       "Waktu Transaksi",
     ];
 
-    const rows = activeBatchOrders.map((o) => [
-      o.batch_number ?? currentBatchNumber,
+    const rows = selectedBatchOrders.map((o) => [
+      `"${batchDateLabel}"`,
       o.id,
       `"${o.recipient_name || ""}"`,
       `"${o.phone || ""}"`,
@@ -672,18 +884,19 @@ export default function AdminDashboardPage() {
       "data:text/csv;charset=utf-8," +
       [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
 
+    const fileDateSlug = displayedBatchDate
+      ? displayedBatchDate.replace(/[^0-9-]/g, "")
+      : `batch-${selectedBatchNumber}`;
+
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute(
-      "download",
-      `Data_Pesanan_Batch_${currentBatchNumber}_${new Date().toISOString().slice(0, 10)}.csv`,
-    );
+    link.setAttribute("download", `Data_Pesanan_${fileDateSlug}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     showToast(
-      `Data pesanan Batch #${currentBatchNumber} berhasil diexport ke CSV!`,
+      `Data pesanan (${batchDateLabel}) berhasil diexport ke CSV!`,
       "success",
     );
   };
@@ -715,7 +928,7 @@ export default function AdminDashboardPage() {
 
       {/* POP-UP TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed top-18 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-md animate-fadeIn font-arial">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-md animate-fadeIn font-arial">
           <div
             className={`px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold text-white flex items-center gap-2 font-arial ${
               toast.type === "success" ? "bg-emerald-600" : "bg-red-600"
@@ -729,7 +942,174 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 font-arial">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 sm:pt-6 font-arial space-y-5 sm:space-y-6">
+        {/* BAR PEMILIH RIWAYAT BATCH (CUSTOM DROPDOWN) */}
+        <div className="bg-white rounded-3xl p-4 sm:px-6 sm:py-4 shadow-sm border border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-arial">
+          <div className="flex items-center gap-2.5 font-arial">
+            <div className="w-9 h-9 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-4 h-4"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+            </div>
+            <div>
+              <span className="text-sm font-bold text-text-main block leading-tight font-arial">
+                Riwayat & Pemilihan Batch
+              </span>
+              <span className="text-[11px] text-text-main/55 block mt-0.5 font-arial">
+                {batches.length} batch tersimpan dalam arsip
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full sm:w-auto font-arial">
+            {/* Custom Dropdown Wrapper */}
+            <div
+              ref={dropdownRef}
+              className="relative w-full sm:w-auto font-arial"
+            >
+              <button
+                type="button"
+                onClick={() => setIsBatchDropdownOpen((prev) => !prev)}
+                aria-expanded={isBatchDropdownOpen}
+                aria-haspopup="listbox"
+                className={`w-full sm:min-w-[260px] min-h-[44px] px-4 py-2 rounded-2xl border bg-gray-50/70 hover:bg-gray-100/70 transition flex items-center justify-between gap-3 text-left font-arial ${
+                  isBatchDropdownOpen
+                    ? "border-primary ring-2 ring-primary/20 bg-white"
+                    : "border-gray-200"
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0 font-arial">
+                  <span className="text-xs sm:text-sm font-bold text-text-main truncate font-arial">
+                    {batchDateLabel}
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 font-arial ${
+                      isViewingArchive
+                        ? "bg-amber-100 text-amber-800 border border-amber-200"
+                        : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                    }`}
+                  >
+                    {isViewingArchive ? "Arsip" : "Aktif"}
+                  </span>
+                </div>
+
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={`w-4 h-4 text-text-main/50 shrink-0 transition-transform duration-200 ${
+                    isBatchDropdownOpen ? "rotate-180 text-primary" : ""
+                  }`}
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+
+              {/* Popover Dropdown List */}
+              {isBatchDropdownOpen && (
+                <div
+                  role="listbox"
+                  className="absolute right-0 left-0 sm:left-auto mt-2 w-full sm:w-80 bg-white rounded-2xl shadow-xl border border-gray-100 py-1.5 z-40 animate-fadeIn overflow-hidden font-arial"
+                >
+                  <div className="px-3.5 py-2 border-b border-gray-100 flex items-center justify-between font-arial">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-text-main/50 font-arial">
+                      Pilih Jadwal Batch
+                    </span>
+                    <span className="text-[10px] font-medium text-text-main/45 font-arial">
+                      Total: {batches.length}
+                    </span>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto divide-y divide-gray-50 font-arial">
+                    {batches.map((b) => {
+                      const isCurrent = b.batch_number === currentBatchNumber;
+                      const isSelected = b.batch_number === selectedBatchNumber;
+                      const compactLabel = formatBatchDateCompact(b.batch_date);
+                      const fullLabel = formatBatchDateIndonesian(b.batch_date);
+
+                      const batchOrderCount = orders.filter(
+                        (o) =>
+                          (o.batch_number ?? 1) === b.batch_number &&
+                          o.status !== "dibatalkan",
+                      ).length;
+
+                      return (
+                        <button
+                          key={b.batch_number}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handleSelectBatch(b.batch_number)}
+                          className={`w-full px-3.5 py-3 text-left transition flex items-center justify-between gap-3 font-arial ${
+                            isSelected
+                              ? "bg-primary/5"
+                              : "hover:bg-gray-50 active:bg-gray-100/70"
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5 font-arial">
+                            <div className="flex items-center gap-2 font-arial">
+                              <span
+                                className={`text-xs sm:text-sm font-bold truncate font-arial ${
+                                  isSelected ? "text-primary" : "text-text-main"
+                                }`}
+                              >
+                                {compactLabel}
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 font-arial ${
+                                  isCurrent
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-gray-100 text-text-main/65"
+                                }`}
+                              >
+                                {isCurrent ? "Aktif" : "Arsip"}
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] text-text-main/55 truncate capitalize font-arial">
+                              {fullLabel} • {batchOrderCount} pesanan
+                            </p>
+                          </div>
+
+                          {isSelected && (
+                            <span className="w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center text-[11px] font-bold shrink-0">
+                              ✓
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {isViewingArchive && (
+              <button
+                type="button"
+                onClick={() => handleSelectBatch(currentBatchNumber)}
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-2xl bg-primary text-white text-xs font-semibold hover:opacity-90 active:scale-[0.99] transition shadow-xs font-arial"
+              >
+                Kembali ke Batch Aktif
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 font-arial">
           {/* KOLOM KIRI (4 COLS): STATUS BATCH & OMZET */}
           <div className="lg:col-span-4 flex flex-col gap-5 sm:gap-6 font-arial">
@@ -737,24 +1117,25 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-gray-100 font-arial flex flex-col justify-between">
               <div className="space-y-4 font-arial">
                 <div className="flex justify-between items-center gap-2 font-arial">
-                  <div className="flex items-center gap-2 min-w-0 font-arial">
-                    <h2 className="text-xl sm:text-2xl font-bold text-text-main font-arial truncate">
-                      Status Batch
-                    </h2>
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary shrink-0 font-arial">
-                      #{currentBatchNumber}
+                  <h2 className="text-xl sm:text-2xl font-bold text-text-main font-arial truncate">
+                    {isViewingArchive ? "Ringkasan Arsip" : "Status Batch"}
+                  </h2>
+                  {isViewingArchive ? (
+                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 shrink-0 font-arial">
+                      ARSIP
                     </span>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shrink-0 font-arial ${
-                      isBatchOpen
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-red-100 text-red-800"
-                    }`}
-                  >
-                    <span>{isBatchOpen ? "✔" : "✖"}</span>
-                    <span>{isBatchOpen ? "BUKA" : "TUTUP"}</span>
-                  </span>
+                  ) : (
+                    <span
+                      className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shrink-0 font-arial ${
+                        isBatchOpen
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-red-100 text-red-800"
+                      }`}
+                    >
+                      <span>{isBatchOpen ? "✔" : "✖"}</span>
+                      <span>{isBatchOpen ? "BUKA" : "TUTUP"}</span>
+                    </span>
+                  )}
                 </div>
 
                 {/* PENGATURAN TANGGAL JADWAL PO */}
@@ -763,7 +1144,7 @@ export default function AdminDashboardPage() {
                     <span className="text-xs text-text-main/60 font-arial">
                       Jadwal PO:
                     </span>
-                    {!isEditingDate && (
+                    {!isViewingArchive && !isEditingDate && (
                       <button
                         type="button"
                         onClick={() => {
@@ -772,37 +1153,39 @@ export default function AdminDashboardPage() {
                         }}
                         className="text-primary hover:underline text-xs font-semibold py-1 px-1.5 -mr-1.5 font-arial"
                       >
-                        [Atur Tanggal]
+                        [Ganti Tanggal]
                       </button>
                     )}
                   </div>
 
                   <p className="text-sm font-semibold text-text-main font-arial capitalize">
-                    {formatBatchDateIndonesian(batchDate)}
+                    {formatBatchDateIndonesian(displayedBatchDate)}
                   </p>
 
-                  {isEditingDate && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1 font-arial">
+                  {!isViewingArchive && isEditingDate && (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1 font-arial">
                       <input
                         type="date"
                         value={tempDate}
                         onChange={(e) => setTempDate(e.target.value)}
-                        className="min-h-[38px] px-3 py-1.5 border border-gray-200 rounded-xl text-base sm:text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
+                        className="w-full sm:w-auto min-h-[38px] px-3 py-1.5 border border-gray-200 rounded-xl text-base sm:text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
                       />
-                      <button
-                        type="button"
-                        onClick={handleSaveBatchDate}
-                        className="min-h-[38px] px-3.5 py-1.5 bg-primary text-white text-xs font-semibold rounded-xl hover:opacity-90 transition shadow-xs font-arial"
-                      >
-                        Simpan
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingDate(false)}
-                        className="min-h-[38px] px-3 py-1.5 bg-gray-100 text-text-main text-xs font-medium rounded-xl hover:bg-gray-200 transition font-arial"
-                      >
-                        Batal
-                      </button>
+                      <div className="flex gap-2 font-arial">
+                        <button
+                          type="button"
+                          onClick={handleSaveBatchDate}
+                          className="flex-1 sm:flex-none min-h-[38px] px-3.5 py-1.5 bg-primary text-white text-xs font-semibold rounded-xl hover:opacity-90 transition shadow-xs font-arial"
+                        >
+                          Simpan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingDate(false)}
+                          className="flex-1 sm:flex-none min-h-[38px] px-3 py-1.5 bg-gray-100 text-text-main text-xs font-medium rounded-xl hover:bg-gray-200 transition font-arial"
+                        >
+                          Batal
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -810,13 +1193,17 @@ export default function AdminDashboardPage() {
                 <div className="font-arial space-y-2">
                   <div className="flex justify-between items-center text-xs font-semibold text-text-main font-arial">
                     <span className="text-text-main/60 font-normal">
-                      Porsi yang tersisa
+                      {isViewingArchive
+                        ? "Porsi terjual / target"
+                        : "Porsi yang tersisa"}
                     </span>
                     <div className="flex items-center gap-2">
                       <span>
-                        {remainingPortions}/{totalBatchPortions}
+                        {isViewingArchive
+                          ? `${totalOrderedPortions}/${displayedBatchCapacity}`
+                          : `${remainingPortions}/${displayedBatchCapacity}`}
                       </span>
-                      {!isEditingCapacity && (
+                      {!isViewingArchive && !isEditingCapacity && (
                         <button
                           type="button"
                           onClick={() => {
@@ -831,7 +1218,7 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  {isEditingCapacity && (
+                  {!isViewingArchive && isEditingCapacity && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 font-arial">
                       <input
                         type="number"
@@ -862,73 +1249,95 @@ export default function AdminDashboardPage() {
                   <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden font-arial">
                     <div
                       className="h-full bg-amber-500 rounded-full transition-all duration-300 font-arial"
-                      style={{ width: `${progressPercentage}%` }}
+                      style={{
+                        width: `${
+                          isViewingArchive
+                            ? displayedBatchCapacity > 0
+                              ? Math.min(
+                                  100,
+                                  (totalOrderedPortions /
+                                    displayedBatchCapacity) *
+                                    100,
+                                )
+                              : 0
+                            : progressPercentage
+                        }%`,
+                      }}
                     />
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-3 font-arial">
-                  <div>
-                    <span className="text-xs font-semibold text-text-main block font-arial">
-                      Metode Delivery
-                    </span>
-                    <span className="text-[11px] text-text-main/60 block font-arial">
-                      {isDeliveryActive
-                        ? "Aktif untuk kustomer"
-                        : "Dinonaktifkan"}
-                    </span>
+                {!isViewingArchive && (
+                  <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-3 font-arial">
+                    <div>
+                      <span className="text-xs font-semibold text-text-main block font-arial">
+                        Metode Delivery
+                      </span>
+                      <span className="text-[11px] text-text-main/60 block font-arial">
+                        {isDeliveryActive
+                          ? "Aktif untuk kustomer"
+                          : "Dinonaktifkan"}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={toggleDelivery}
+                      type="button"
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        isDeliveryActive ? "bg-emerald-600" : "bg-gray-300"
+                      }`}
+                      role="switch"
+                      aria-checked={isDeliveryActive}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                          isDeliveryActive ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
                   </div>
+                )}
+              </div>
+
+              {!isViewingArchive && (
+                <div className="mt-5 sm:mt-6 space-y-2.5 font-arial">
+                  <button
+                    type="button"
+                    onClick={toggleBatch}
+                    className={`w-full min-h-[42px] py-2.5 rounded-xl border text-xs font-semibold transition active:scale-[0.99] font-arial ${
+                      isBatchOpen
+                        ? "border-red-300 text-red-600 hover:bg-red-50"
+                        : "border-emerald-300 text-emerald-600 hover:bg-emerald-50"
+                    }`}
+                  >
+                    {isBatchOpen
+                      ? `Tutup Batch (${activeBatchDateLabel})`
+                      : `Buka Batch (${activeBatchDateLabel})`}
+                  </button>
 
                   <button
-                    onClick={toggleDelivery}
                     type="button"
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                      isDeliveryActive ? "bg-emerald-600" : "bg-gray-300"
-                    }`}
-                    role="switch"
-                    aria-checked={isDeliveryActive}
+                    onClick={triggerStartNewBatch}
+                    disabled={actionLoading}
+                    className="w-full min-h-[42px] py-2.5 rounded-xl bg-gray-100 text-text-main hover:bg-gray-200 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-50 font-arial"
                   >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                        isDeliveryActive ? "translate-x-5" : "translate-x-0"
-                      }`}
-                    />
+                    Mulai Batch Baru
                   </button>
                 </div>
-              </div>
-
-              <div className="mt-5 sm:mt-6 space-y-2.5 font-arial">
-                <button
-                  type="button"
-                  onClick={toggleBatch}
-                  className={`w-full min-h-[42px] py-2.5 rounded-xl border text-xs font-semibold transition active:scale-[0.99] font-arial ${
-                    isBatchOpen
-                      ? "border-red-300 text-red-600 hover:bg-red-50"
-                      : "border-emerald-300 text-emerald-600 hover:bg-emerald-50"
-                  }`}
-                >
-                  {isBatchOpen
-                    ? `Tutup Batch #${currentBatchNumber}`
-                    : `Buka Batch #${currentBatchNumber}`}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={triggerStartNewBatch}
-                  disabled={actionLoading}
-                  className="w-full min-h-[42px] py-2.5 rounded-xl bg-gray-100 text-text-main hover:bg-gray-200 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-50 font-arial"
-                >
-                  Mulai Batch Baru (#{currentBatchNumber + 1})
-                </button>
-              </div>
+              )}
             </div>
 
             {/* KARTU 2: Total Omzet Valid */}
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-gray-100 font-arial flex flex-col justify-between">
               <div className="space-y-3.5 sm:space-y-4 font-arial">
-                <h2 className="text-xl sm:text-2xl font-bold text-text-main leading-tight font-arial">
-                  Total Omzet Batch #{currentBatchNumber}
-                </h2>
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-text-main leading-tight font-arial">
+                    Total Omzet
+                  </h2>
+                  <p className="text-xs font-medium text-text-main/60 mt-0.5 font-arial">
+                    Batch {batchDateLabel}
+                  </p>
+                </div>
 
                 <div className="text-2xl font-bold text-emerald-700 font-arial">
                   Rp{totalOmzet.toLocaleString("id-ID")}
@@ -955,7 +1364,7 @@ export default function AdminDashboardPage() {
                 onClick={handleExportCSV}
                 className="w-full min-h-[42px] mt-5 sm:mt-6 py-2.5 rounded-xl border border-primary text-primary text-xs font-semibold hover:bg-primary/5 active:scale-[0.99] transition font-arial"
               >
-                Export CSV Batch #{currentBatchNumber}
+                Export CSV ({batchDateLabel})
               </button>
             </div>
           </div>
@@ -965,7 +1374,7 @@ export default function AdminDashboardPage() {
             <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-gray-100 font-arial min-h-[420px] lg:h-[760px] flex flex-col">
               <div className="shrink-0 font-arial">
                 <h2 className="text-xl sm:text-2xl font-bold text-text-main mb-3.5 sm:mb-4 font-arial text-center">
-                  Daftar Pesanan Dapur (Batch #{currentBatchNumber})
+                  Daftar Pesanan Dapur ({batchDateLabel})
                 </h2>
 
                 {/* Tab Navigasi 3 Kategori */}
@@ -1051,8 +1460,8 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {/* PANEL AKSI MASSAL (HANYA MUNCUL DI TAB DALAM PROSES) */}
-                {activeTab === "proses" && (
+                {/* PANEL AKSI MASSAL (HANYA MUNCUL PADA BATCH AKTIF DI TAB DALAM PROSES) */}
+                {!isViewingArchive && activeTab === "proses" && (
                   <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl mb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 font-arial">
                     <span className="text-xs font-semibold text-text-main font-arial">
                       ⚡ Aksi Massal ({inProgressOrders.length} Pesanan Aktif):
@@ -1102,7 +1511,7 @@ export default function AdminDashboardPage() {
                   <p className="text-xs sm:text-sm text-text-main/55 font-arial">
                     {searchQuery || methodFilter !== "all"
                       ? "Tidak ada pesanan yang sesuai dengan filter atau pencarian."
-                      : `Tidak ada pesanan di kategori ini pada Batch #${currentBatchNumber}.`}
+                      : `Tidak ada pesanan di kategori ini pada batch ${batchDateLabel}.`}
                   </p>
                 </div>
               ) : (
@@ -1177,6 +1586,64 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       </main>
+
+      {/* POP-UP MODAL MULAI BATCH BARU */}
+      {isNewBatchModalOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs transition-opacity animate-fadeIn font-arial"
+          onClick={() => setIsNewBatchModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl pt-6 px-6 pb-5 max-w-sm w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl text-center font-arial"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-full flex items-center justify-center mx-auto text-xl font-semibold bg-primary/10 text-primary font-arial">
+              📅
+            </div>
+
+            <h3 className="text-base font-bold text-text-main font-arial">
+              Mulai Batch Baru?
+            </h3>
+
+            <p className="text-xs text-text-main/70 leading-relaxed font-arial">
+              Batch <strong>{activeBatchDateLabel}</strong> akan diarsipkan ke
+              riwayat dan sistem akan menyiapkan batch baru dengan kuota penuh &
+              omzet Rp0. Status PO otomatis disetel ke <strong>TUTUP</strong>.
+            </p>
+
+            <div className="text-left space-y-1.5 pt-1 font-arial">
+              <label className="text-xs font-semibold text-text-main block font-arial">
+                Tanggal Jadwal PO Batch Baru (Opsional):
+              </label>
+              <input
+                type="date"
+                value={nextBatchDateInput}
+                onChange={(e) => setNextBatchDateInput(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 border border-gray-200 rounded-xl text-base sm:text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary/50 text-text-main font-arial"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2 font-arial">
+              <button
+                type="button"
+                onClick={() => setIsNewBatchModalOpen(false)}
+                className="flex-1 min-h-[42px] py-2.5 bg-gray-100 text-text-main text-xs font-semibold rounded-xl hover:bg-gray-200 transition font-arial"
+              >
+                Batal
+              </button>
+
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={executeStartNewBatch}
+                className="flex-1 min-h-[42px] py-2.5 bg-primary hover:opacity-90 text-white text-xs font-semibold rounded-xl transition shadow-xs disabled:opacity-50 font-arial"
+              >
+                {actionLoading ? "Memproses..." : "Ya, Mulai Batch"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* POP-UP MODAL PERTANYAAN KONFIRMASI CUSTOM */}
       {modalConfig && (
