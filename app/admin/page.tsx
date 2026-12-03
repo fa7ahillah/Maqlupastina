@@ -26,6 +26,20 @@ function formatBatchDateIndonesian(rawDate?: string): string {
   return cleaned;
 }
 
+function formatWhatsAppUrl(rawPhone?: string | null): string {
+  const digits = (rawPhone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "#";
+
+  let normalized = digits;
+  if (digits.startsWith("0")) {
+    normalized = `62${digits.slice(1)}`;
+  } else if (digits.startsWith("8")) {
+    normalized = `62${digits}`;
+  }
+
+  return `https://wa.me/${normalized}`;
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -1140,7 +1154,7 @@ export default function AdminDashboardPage() {
 
                           <div className="flex items-center gap-1.5 sm:gap-2">
                             <a
-                              href={`https://wa.me/${(order.phone || "").replace(/[^0-9]/g, "")}`}
+                              href={formatWhatsAppUrl(order.phone)}
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => e.stopPropagation()}

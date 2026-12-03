@@ -35,6 +35,20 @@ function formatBatchDateShortIndonesian(
   });
 }
 
+function formatWhatsAppUrl(rawPhone?: string | null): string {
+  const digits = (rawPhone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "#";
+
+  let normalized = digits;
+  if (digits.startsWith("0")) {
+    normalized = `62${digits.slice(1)}`;
+  } else if (digits.startsWith("8")) {
+    normalized = `62${digits}`;
+  }
+
+  return `https://wa.me/${normalized}`;
+}
+
 export default function AdminOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -614,7 +628,7 @@ export default function AdminOrderDetailPage() {
               <div className="flex justify-between items-center gap-3 font-arial">
                 <span className="shrink-0">No. Whatsapp:</span>
                 <a
-                  href={`https://wa.me/${(order.phone || "").replace(/[^0-9]/g, "")}`}
+                  href={formatWhatsAppUrl(order.phone)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-primary font-semibold hover:underline inline-flex items-center gap-1 py-0.5 font-arial"
