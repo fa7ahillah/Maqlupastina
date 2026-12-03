@@ -61,9 +61,10 @@ export default function AdminOrderDetailPage() {
   const [userProfile, setUserProfile] = useState<any>(null);
   const [saving, setSaving] = useState(false);
 
-  // Pengaturan dari tabel settings
+  // Pengaturan & metadata batch
   const [batchDate, setBatchDate] = useState<string | null>(null);
   const [settingUnitPrice, setSettingUnitPrice] = useState<number>(15000);
+  const [isArchivedBatch, setIsArchivedBatch] = useState<boolean>(false);
 
   // State penyuntingan data pesanan oleh admin
   const [editableQuantity, setEditableQuantity] = useState(1);
@@ -129,7 +130,11 @@ export default function AdminOrderDetailPage() {
             supabase
               .from("settings")
               .select("key, value")
-              .in("key", ["batch_date", "price_per_portion"]),
+              .in("key", [
+                "batch_date",
+                "price_per_portion",
+                "current_batch_number",
+              ]),
           ]);
 
         if (orderError || !orderData) {
@@ -138,10 +143,16 @@ export default function AdminOrderDetailPage() {
           return;
         }
 
+        const orderBatchNum = orderData.batch_number ?? 1;
+        let currentActiveBatchNum = 1;
+        let fallbackSettingsDate: string | null = null;
+
         if (settingsData) {
           settingsData.forEach((setting) => {
             if (setting.key === "batch_date" && setting.value !== null) {
-              setBatchDate(String(setting.value).replace(/^"|"$/g, "").trim());
+              fallbackSettingsDate = String(setting.value)
+                .replace(/^"|"$/g, "")
+                .trim();
             }
             if (setting.key === "price_per_portion") {
               const val = Number(setting.value);
@@ -149,7 +160,32 @@ export default function AdminOrderDetailPage() {
                 setSettingUnitPrice(val);
               }
             }
+            if (setting.key === "current_batch_number") {
+              const batchNum = Number(setting.value);
+              if (!isNaN(batchNum) && batchNum >= 1) {
+                currentActiveBatchNum = batchNum;
+              }
+            }
           });
+        }
+
+        setIsArchivedBatch(orderBatchNum !== currentActiveBatchNum);
+
+        // Ambil tanggal spesifik batch pesanan dari tabel batches
+        const { data: batchRecord } = await supabase
+          .from("batches")
+          .select("batch_date")
+          .eq("batch_number", orderBatchNum)
+          .maybeSingle();
+
+        if (batchRecord?.batch_date) {
+          setBatchDate(
+            String(batchRecord.batch_date).replace(/^"|"$/g, "").trim(),
+          );
+        } else if (orderBatchNum === currentActiveBatchNum) {
+          setBatchDate(fallbackSettingsDate);
+        } else {
+          setBatchDate(null);
         }
 
         setOrder(orderData);
@@ -417,9 +453,16 @@ export default function AdminOrderDetailPage() {
             <span>Dasbor</span>
           </button>
 
-          <span className="text-xs font-semibold text-text-main/55 font-arial">
-            {shortId}
-          </span>
+          <div className="flex items-center gap-2 font-arial">
+            {isArchivedBatch && (
+              <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 uppercase tracking-wider font-arial">
+                Arsip
+              </span>
+            )}
+            <span className="text-xs font-semibold text-text-main/55 font-arial">
+              {shortId}
+            </span>
+          </div>
         </div>
 
         {/* Kartu Struk Utama */}
